@@ -169,9 +169,11 @@ final class MarkdownUITextView: UITextView {
             rect.size.height = max(rect.height, ceil(MarkdownStyler.bodyFont().lineHeight))
             return fitted(rect, to: MarkdownStyler.bodyFont())
         }
-        // An empty last line has no text to fit the caret to. What is typed there starts as body text.
+        // An empty last line has no text to fit the caret to, and the text view sizes it from the line before: after
+        // Return at the end of a heading or a section title it was as tall as that line with the space above it,
+        // until a letter was typed. What is typed there starts as body text, at the top of that space.
         guard caret >= 0, !(caret == length && text.character(at: length - 1) == 0x0A) else {
-            return fitted(rect, to: MarkdownStyler.bodyFont())
+            return fitted(rect, to: MarkdownStyler.bodyFont(), atTop: true)
         }
         let index = min(caret, length - 1)
         let font = caretFont(at: index)
@@ -209,13 +211,17 @@ final class MarkdownUITextView: UITextView {
         return largest ?? body
     }
 
-    /// A caret much taller than a line of this font is cut down to the line, at the bottom of where it was, which
-    /// is where the text sits on a line made taller than its text.
-    private func fitted(_ rect: CGRect, to font: UIFont) -> CGRect {
+    /// A caret much taller than a line of this font is cut down to the line. On a line made taller than its text
+    /// (a photo's) the text sits at the bottom, so that is where the caret goes. On the empty last line the next
+    /// letter lands at the top.
+    private func fitted(_ rect: CGRect, to font: UIFont, atTop: Bool = false) -> CGRect {
         let line = ceil(font.lineHeight)
-        guard rect.height.isFinite, rect.height > line * 1.5 + 6 else { return rect }
+        // A caret only a little taller than its text is left alone: the text view's own can take in the space
+        // between lines, which grows with the person's text size.
+        let slack = UIFontMetrics.default.scaledValue(for: 7) + 8
+        guard rect.height.isFinite, rect.height > line + slack else { return rect }
         var fitted = rect
-        fitted.origin.y = rect.maxY - line
+        if !atTop { fitted.origin.y = rect.maxY - line }
         fitted.size.height = line
         return fitted
     }

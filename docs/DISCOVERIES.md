@@ -168,18 +168,24 @@ build, then decide about the bottom bar and the layout.
 
 ## The caret was sometimes very tall (2026-12-01)
 
-**Symptom:** "occasionally the cursor will get really tall" while typing. No screenshot, and not reproduced on a device.
+**Symptom:** "occasionally the cursor will get really tall" while typing, in an entry with no photos. No screenshot,
+and not reproduced on a device.
 
-**What was found by reading:** `MarkdownUITextView.caretRect` trims the caret for headings and section titles only. A
-photo's line is given the photo's height (`minimumLineHeight`), and the text view draws the caret as tall as the line.
-So the caret on a photo's line was as tall as the photo. So was the caret on the empty last line after a photo, which
-takes its height from the paragraph before it, and `caretRect` returned early for that line.
+**What was found by reading:** `MarkdownUITextView.caretRect` trimmed the caret for headings and section titles, and
+returned early, untrimmed, for the empty last line of the page ("no text to fit the caret to"). The text view sizes
+that line from the line before it. So after Return at the end of a heading or a section title, at the end of the page,
+the caret was as tall as that line plus the space above it (24 points for a section title, 16 for a heading), until a
+letter was typed and the line was styled as body text. A photo's line does the same and worse, since it is as tall as
+the photo: that was the first guess, before the person said the entry had no photos.
 
-**Fix:** every caret goes through `fitted`: one much taller than a line of the font it would type in is cut down to
-that line, at the bottom of where it was. That holds for any line, whatever made it tall, so it should cover causes not
-found. `EditorCaretTests.testCaretBesideAPhotoIsNoTallerThanALineOfText` checks the photo's line and the line after.
+**Fix:** every caret goes through `fitted`: one more than a few points taller than a line of the font it would type in
+is cut down to that line. On the empty last line it sits at the top, where the next letter lands. On a photo's line it
+sits at the bottom. `EditorCaretTests` has three tests: the empty last line after a heading, a smaller heading, a
+section title and a paragraph (height, and that the caret doesn't jump when a letter is typed), the same by typing a
+heading and Return, and the caret beside a photo.
 
-**Not known:** whether photos were what the person saw. If a tall caret shows again, ask what was on the lines around it.
+**Not known:** whether the empty line after a heading is what the person saw. It fits "occasionally" and "no photos".
+If a tall caret shows again, ask what was on the line above the caret.
 
 ## The phone's second new entry closed at once (fixed)
 

@@ -108,7 +108,7 @@ final class EditorCaretTests: EditorTestCase {
         XCTAssertGreaterThan(fragment.height, 150, "The picture's line isn't tall, so the photo isn't being laid out.")
 
         let line = MarkdownStyler.bodyFont().lineHeight
-        let limit = line * 1.5 + 8
+        let limit = line + UIFontMetrics.default.scaledValue(for: 7) + 9
         var problems: [String] = []
         let places = [
             ("the empty line after the photo", text.length),
@@ -132,5 +132,58 @@ final class EditorCaretTests: EditorTestCase {
         settle()
         let typed = view.caretRect(for: view.endOfDocument)
         XCTAssertLessThanOrEqual(typed.height, limit, "The caret after typing below the photo is \(typed.height) tall.")
+    }
+    /// After Return at the end of a heading or a section title, on the last line of the page, the caret was as tall
+    /// as the line before it and the space above that, until a letter was typed. No photo was needed.
+    func testCaretOnTheEmptyLastLineIsNoTallerThanALineOfText() throws {
+        let line = MarkdownStyler.bodyFont().lineHeight
+        var problems: [String] = []
+        let pages = [
+            ("a heading", "Some words first.\n\n# A big heading\n"),
+            ("a smaller heading", "Some words first.\n\n### A smaller heading\n"),
+            ("a section title", "Some words first.\n\n--- Evening ---\n"),
+            ("a paragraph", "Some words first.\n"),
+        ]
+        for (name, markdown) in pages {
+            let view = try editorTextView(markdown: markdown)
+            XCTAssertTrue(view.becomeFirstResponder(), "The text view wouldn't take focus.")
+            view.selectedRange = NSRange(location: (view.text as NSString).length, length: 0)
+            settle(0.2)
+            let empty = view.caretRect(for: view.endOfDocument)
+            type("a", into: view)
+            settle()
+            let typed = view.caretRect(for: view.endOfDocument)
+            if empty.height > line + UIFontMetrics.default.scaledValue(for: 7) + 9 {
+                problems.append(String(
+                    format: "after %@: the caret on the empty line is %.0f tall, a line of text is %.0f, after a letter %.0f",
+                    name, empty.height, line, typed.height
+                ))
+            }
+            // The letter lands where the caret was, not above or below it.
+            if abs(empty.minY - typed.minY) > 6 {
+                problems.append(String(
+                    format: "after %@: the caret was at %.0f and moved to %.0f when a letter was typed", name, empty.minY, typed.minY
+                ))
+            }
+        }
+        XCTAssertTrue(problems.isEmpty, problems.joined(separator: "\n"))
+    }
+
+    /// The same by typing it, the way it happens: a heading, then Return.
+    func testCaretAfterTypingAHeadingAndReturnIsNoTallerThanALineOfText() throws {
+        let view = try editorTextView(markdown: "Some words first.\n")
+        XCTAssertTrue(view.becomeFirstResponder(), "The text view wouldn't take focus.")
+        view.selectedRange = NSRange(location: (view.text as NSString).length, length: 0)
+        settle(0.2)
+        type("# A heading typed just now", into: view)
+        settle()
+        type("\n", into: view)
+        settle(0.2)
+        let line = MarkdownStyler.bodyFont().lineHeight
+        let caret = view.caretRect(for: view.selectedTextRange?.end ?? view.endOfDocument)
+        XCTAssertLessThanOrEqual(
+            caret.height, line + UIFontMetrics.default.scaledValue(for: 7) + 9,
+            "After a heading and Return the caret is \(caret.height) tall. A line of text is \(line)."
+        )
     }
 }
