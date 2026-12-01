@@ -166,6 +166,21 @@ never shown a keyboard, which is every CI machine. `tools/boot_simulator.sh` now
 on every simulator but the Duo. Next: read the editor page facts, look at the open Duo on the device after a TestFlight
 build, then decide about the bottom bar and the layout.
 
+## The caret was sometimes very tall (2026-12-01)
+
+**Symptom:** "occasionally the cursor will get really tall" while typing. No screenshot, and not reproduced on a device.
+
+**What was found by reading:** `MarkdownUITextView.caretRect` trims the caret for headings and section titles only. A
+photo's line is given the photo's height (`minimumLineHeight`), and the text view draws the caret as tall as the line.
+So the caret on a photo's line was as tall as the photo. So was the caret on the empty last line after a photo, which
+takes its height from the paragraph before it, and `caretRect` returned early for that line.
+
+**Fix:** every caret goes through `fitted`: one much taller than a line of the font it would type in is cut down to
+that line, at the bottom of where it was. That holds for any line, whatever made it tall, so it should cover causes not
+found. `EditorCaretTests.testCaretBesideAPhotoIsNoTallerThanALineOfText` checks the photo's line and the line after.
+
+**Not known:** whether photos were what the person saw. If a tall caret shows again, ask what was on the lines around it.
+
 ## The phone's second new entry closed at once (fixed)
 
 **Symptom:** on an iPhone, the first new entry after a restart worked. Every one after that opened, flashed "Choose an

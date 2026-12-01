@@ -89,4 +89,48 @@ final class EditorCaretTests: EditorTestCase {
         XCTAssertEqual(view.text, "")
         XCTAssertGreaterThanOrEqual(view.caretRect(for: view.endOfDocument).height, line - 1, "The caret shrank when the page was emptied.")
     }
+    /// A photo's line is as tall as the photo. The caret on that line, and on the empty line after it at the end of
+    /// the page, was drawn as tall as the photo.
+    func testCaretBesideAPhotoIsNoTallerThanALineOfText() throws {
+        let photo = PhotoRef(fileName: "window.jpg", width: 1200, height: 900)
+        let view = try editorTextView(
+            markdown: "Some words before the picture.\n\n![](photos/window.jpg)\n", photos: [photo]
+        )
+        XCTAssertTrue(view.becomeFirstResponder(), "The text view wouldn't take focus.")
+        settle(0.3)
+        let text = view.text as NSString
+        let picture = text.range(of: "![](photos/window.jpg)")
+        XCTAssertNotEqual(picture.location, NSNotFound, "The picture's line isn't in the editor's text.")
+
+        // The line really is as tall as a photo, or this test shows nothing.
+        let glyph = view.layoutManager.glyphIndexForCharacter(at: picture.location)
+        let fragment = view.layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        XCTAssertGreaterThan(fragment.height, 150, "The picture's line isn't tall, so the photo isn't being laid out.")
+
+        let line = MarkdownStyler.bodyFont().lineHeight
+        let limit = line * 1.5 + 8
+        var problems: [String] = []
+        let places = [
+            ("the empty line after the photo", text.length),
+            ("the end of the photo's line", picture.location + picture.length),
+            ("the start of the photo's line", picture.location),
+        ]
+        for (name, offset) in places {
+            view.selectedRange = NSRange(location: offset, length: 0)
+            settle(0.1)
+            guard let position = view.position(from: view.beginningOfDocument, offset: offset) else { continue }
+            let caret = view.caretRect(for: position)
+            if caret.height > limit {
+                problems.append(String(format: "%@: the caret is %.0f tall, a line of text is %.0f", name, caret.height, line))
+            }
+        }
+        XCTAssertTrue(problems.isEmpty, problems.joined(separator: "\n"))
+
+        // Typing on the line after the photo keeps an ordinary caret.
+        view.selectedRange = NSRange(location: text.length, length: 0)
+        type("After", into: view)
+        settle()
+        let typed = view.caretRect(for: view.endOfDocument)
+        XCTAssertLessThanOrEqual(typed.height, limit, "The caret after typing below the photo is \(typed.height) tall.")
+    }
 }

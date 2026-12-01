@@ -74,11 +74,11 @@ class EditorTestCase: XCTestCase {
     }
 
     /// Lamplight's own editor, as the entry page builds it.
-    func editorTextView(markdown: String) throws -> MarkdownUITextView {
+    func editorTextView(markdown: String, photos: [PhotoRef] = []) throws -> MarkdownUITextView {
         let box = Box(markdown)
         let binding = Binding<String>(get: { box.text }, set: { box.text = $0 })
         let media = MediaContext(
-            photos: [], cached: { _, _ in nil }, load: { _, _ in nil }, onOpen: { _ in }, refreshToken: 0
+            photos: photos, cached: { _, _ in nil }, load: { _, _ in nil }, onOpen: { _ in }, refreshToken: 0
         )
         let root = AnyView(
             MarkdownEditor(text: binding, isEditable: true, wantsFocus: false, media: media)

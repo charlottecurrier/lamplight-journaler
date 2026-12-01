@@ -153,6 +153,10 @@ final class MarkdownUITextView: UITextView {
 
     /// The text view draws the caret as tall as the whole line, which includes the space a heading or a section
     /// title has above and below it. That left the caret hanging above the text it belonged to.
+    ///
+    /// A photo's line is as tall as the photo, and so is the empty line after it at the end of the page, which
+    /// takes its height from the paragraph before. The caret there was as tall as the photo. Whatever the line, the
+    /// caret is never drawn much taller than the text it would type (`fitted`).
     override func caretRect(for position: UITextPosition) -> CGRect {
         var rect = super.caretRect(for: position)
         let length = textStorage.length
@@ -163,14 +167,17 @@ final class MarkdownUITextView: UITextView {
         // sized, so it holds however the page came to be empty.
         if length == 0 {
             rect.size.height = max(rect.height, ceil(MarkdownStyler.bodyFont().lineHeight))
-            return rect
+            return fitted(rect, to: MarkdownStyler.bodyFont())
         }
-        // An empty last line has no text to fit the caret to.
-        guard caret >= 0, !(caret == length && text.character(at: length - 1) == 0x0A) else { return rect }
+        // An empty last line has no text to fit the caret to. What is typed there starts as body text.
+        guard caret >= 0, !(caret == length && text.character(at: length - 1) == 0x0A) else {
+            return fitted(rect, to: MarkdownStyler.bodyFont())
+        }
         let index = min(caret, length - 1)
+        let font = caretFont(at: index)
         guard let style = textStorage.attribute(.paragraphStyle, at: index, effectiveRange: nil) as? NSParagraphStyle,
               style.paragraphSpacingBefore > 0 || style.paragraphSpacing > 0
-        else { return rect }
+        else { return fitted(rect, to: font) }
 
         let paragraph = text.paragraphRange(for: NSRange(location: index, length: 0))
         var lineGlyphs = NSRange()
@@ -184,7 +191,33 @@ final class MarkdownUITextView: UITextView {
             rect.origin.y += before
             rect.size.height -= before + after
         }
-        return rect
+        return fitted(rect, to: font)
+    }
+
+    /// The font the caret at this character should be sized to. A photo's line and the hidden Markdown symbols are
+    /// set in a font with no size, so the largest font on the line is used, and body text if there is none.
+    private func caretFont(at index: Int) -> UIFont {
+        let body = MarkdownStyler.bodyFont()
+        guard index >= 0, index < textStorage.length,
+              textStorage.attribute(.mediaFile, at: index, effectiveRange: nil) == nil else { return body }
+        let paragraph = (textStorage.string as NSString).paragraphRange(for: NSRange(location: index, length: 0))
+        var largest: UIFont?
+        textStorage.enumerateAttribute(.font, in: paragraph) { value, _, _ in
+            guard let font = value as? UIFont, font.pointSize >= 4 else { return }
+            if font.lineHeight > (largest?.lineHeight ?? 0) { largest = font }
+        }
+        return largest ?? body
+    }
+
+    /// A caret much taller than a line of this font is cut down to the line, at the bottom of where it was, which
+    /// is where the text sits on a line made taller than its text.
+    private func fitted(_ rect: CGRect, to font: UIFont) -> CGRect {
+        let line = ceil(font.lineHeight)
+        guard rect.height.isFinite, rect.height > line * 1.5 + 6 else { return rect }
+        var fitted = rect
+        fitted.origin.y = rect.maxY - line
+        fitted.size.height = line
+        return fitted
     }
 
     private struct Shortcut {
