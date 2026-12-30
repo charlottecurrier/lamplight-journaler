@@ -212,7 +212,9 @@ These are in the `CLAUDE.md` rules. Here is why:
 - Edits made through `Coordinator.apply` skip UIKit's own scroll to the caret, so `keepCaretInView` does it.
 - The text view's caret rectangle includes the space before and after a paragraph, so the caret hung above headings and
   section titles. `MarkdownUITextView.caretRect` trims it.
-- Setting `UITextView.typingAttributes` scrolls the page away and back a moment later. It is now set only on an empty line
+- Setting `UITextView.typingAttributes` makes the text view lose the size of the text after the caret. Its content size
+  shrinks, the page is moved up to fit, and it comes back in steps as the text is laid out again. With text below the caret
+  that is a jump of thousands of points. It is now set only on an empty line
   at the end and beside a photo, whose line is hidden text. Everywhere else the line is styled right after each letter. Text being
   composed with an input method isn't styled until it is committed, so it can show in a marker's dimmed color until then.
 - **The cursor jumping up while typing** (December 2026). Every letter styled all of the text again, which threw away the
@@ -222,7 +224,8 @@ These are in the `CLAUDE.md` rules. Here is why:
   (`MarkdownDocument.linesToRestyle`, `EditedSpan`), the page is laid out whole, and new files from iCloud no longer
   style the page again.
 - The text view also scrolls by itself after an edit. Seen by watching `contentOffset` with the call stack of each change:
-  it starts a slow scroll for each typed letter (in focus mode that pulled the line 21 points off its place), and
+  it starts a slow scroll for each typed letter (in focus mode that pulled the line 21 points off its place, so focus mode's space
+  is now `textContainerInset`, not `contentInset`), and
   `_updateContentSize` puts the page back where it was when the page's size catches up, undoing a scroll made just
   before. So `keepCaretInView` finishes the layout first, sets the offset on the next turn, and looks again on the one after.
 - An empty last line is as tall as the line above it (a photo, a heading) until the typing style is reset, because it takes

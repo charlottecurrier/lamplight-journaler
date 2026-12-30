@@ -375,6 +375,9 @@ struct MarkdownEditor: UIViewRepresentable {
         private var isSnapping = false
         private var lastCaret = 0
         private static let pictureSize: CGFloat = 1600
+        /// Space above and below the text while writing.
+        private static let pageTop: CGFloat = 8
+        private static let pageBottom: CGFloat = 40
 
         /// What the last styling pass looked at. The next one styles only the lines that differ from it.
         private struct Styled {
@@ -399,7 +402,9 @@ struct MarkdownEditor: UIViewRepresentable {
             view.isScrollEnabled = parent.isEditable
             view.alwaysBounceVertical = parent.isEditable
             view.keyboardDismissMode = .interactive
-            view.textContainerInset = UIEdgeInsets(top: 8, left: 0, bottom: parent.isEditable ? 40 : 8, right: 0)
+            view.textContainerInset = UIEdgeInsets(
+                top: Self.pageTop, left: 0, bottom: parent.isEditable ? Self.pageBottom : 8, right: 0
+            )
             view.textContainer.lineFragmentPadding = 0
             view.tintColor = Palette.accent.uiColor
             view.linkTextAttributes = [
@@ -719,20 +724,18 @@ struct MarkdownEditor: UIViewRepresentable {
         /// their height comes from the typing style, and after Return that is still the style of the line above: as
         /// tall as a photo, or as large as a heading.
         ///
-        /// Only there, and only when it differs. Setting a text view's typing style makes it scroll to somewhere it
-        /// isn't going and back, which threw the page off by several rows. Anywhere else the line is styled right after
+        /// Only there, and only when it differs. Setting a text view's typing style makes it lose the size of the text
+        /// after the caret for a moment, and it moves the page up to fit. At the end there is no text after it. Anywhere else the line is styled right after
         /// each letter, before it is drawn, so typed text doesn't need it.
-        private func setTypingStyleWhereItShows(_ view: UITextView) {
+        private func setTypingStyleWhereItShows(_ view: UITextView, besidePhoto: Bool = false) {
             let text = view.textStorage.string as NSString
             let caret = view.selectedRange
             let onEmptyLastLine = text.length == 0
                 || (caret.location == text.length && text.character(at: text.length - 1) == 0x0A)
-            let font = view.typingAttributes[.font] as? UIFont
-            let hidden = (font?.pointSize ?? 0) < 1
-            guard hidden || onEmptyLastLine else { return }
+            guard onEmptyLastLine || (besidePhoto && isBesidePhoto(caret.location, in: view)) else { return }
 
             let body = MarkdownStyler.baseAttributes()
-            if let font, let bodyFont = body[.font] as? UIFont,
+            if let font = view.typingAttributes[.font] as? UIFont, let bodyFont = body[.font] as? UIFont,
                let style = view.typingAttributes[.paragraphStyle] as? NSParagraphStyle,
                let bodyStyle = body[.paragraphStyle] as? NSParagraphStyle,
                abs(font.pointSize - bodyFont.pointSize) < 0.01,
@@ -748,11 +751,20 @@ struct MarkdownEditor: UIViewRepresentable {
             view.typingAttributes = body
         }
 
+        /// Whether the character before or after the caret is part of a photo's hidden line.
+        private func isBesidePhoto(_ caret: Int, in view: UITextView) -> Bool {
+            [caret - 1, caret].contains { index in
+                index >= 0 && index < view.textStorage.length
+                    && view.textStorage.attribute(.mediaFile, at: index, effectiveRange: nil) != nil
+            }
+        }
+
         // MARK: Delegate
 
         func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
             guard parent.isEditable, !isApplyingEdit, textView.markedTextRange == nil else { return true }
-            setTypingStyleWhereItShows(textView)
+            // A line break is styled right after. Words being composed beside a photo aren't, and would be hidden.
+            setTypingStyleWhereItShows(textView, besidePhoto: text != "\n")
 
             let replaced = range.location..<(range.location + range.length)
             // Pasted or dictated text can be Markdown, such as "- [ ] milk". Turn it into editor form as it goes in.
@@ -1037,18 +1049,22 @@ struct MarkdownEditor: UIViewRepresentable {
         // MARK: Focus mode
 
         /// Space above and below the text so the line being written can sit near the middle. Follows the view's size.
-        /// Returns true if the insets changed.
+        /// Returns true if the space changed.
+        ///
+        /// The space is part of the page, not an inset around it. The text view keeps the caret clear of its insets, and
+        /// with insets this large it scrolled the line away from its place after every letter.
         @discardableResult
         private func updateFocusInsets(_ view: UITextView) -> Bool {
             guard view.isScrollEnabled else { return false }
             let height = view.bounds.height
-            let top: CGFloat = parent.isFocusMode ? height * 0.35 : 0
-            let bottom: CGFloat = parent.isFocusMode ? height * 0.45 : 0
-            guard abs(view.contentInset.top - top) > 0.5 || abs(view.contentInset.bottom - bottom) > 0.5 else { return false }
-            view.contentInset.top = top
-            view.contentInset.bottom = bottom
+            let top: CGFloat = Self.pageTop + (parent.isFocusMode ? height * 0.35 : 0)
+            let bottom: CGFloat = Self.pageBottom + (parent.isFocusMode ? height * 0.45 : 0)
+            let old = view.textContainerInset
+            guard abs(old.top - top) > 0.5 || abs(old.bottom - bottom) > 0.5 else { return false }
+            view.textContainerInset = UIEdgeInsets(top: top, left: old.left, bottom: bottom, right: old.right)
             if !parent.isFocusMode {
-                view.contentOffset.y = max(view.contentOffset.y, -view.adjustedContentInset.top)
+                // The text moved up by the space that went away. The page goes with it, so the same lines stay on screen.
+                view.contentOffset.y = max(view.contentOffset.y + top - old.top, -view.adjustedContentInset.top)
             }
             return true
         }
