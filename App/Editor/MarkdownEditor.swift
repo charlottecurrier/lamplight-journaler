@@ -239,6 +239,8 @@ final class MarkdownUITextView: UITextView {
 
 /// Notes which part of the text was edited since it was last styled, whoever edited it: the keyboard, autocorrect, an
 /// input method, undo or the editor itself.
+let probeFix = ProcessInfo.processInfo.environment["PROBE_FIX"] == "1" // PROBE
+
 private final class EditWatcher: NSObject, NSTextStorageDelegate {
     var span = EditedSpan()
 
@@ -723,7 +725,8 @@ struct MarkdownEditor: UIViewRepresentable {
         /// drawn, so typed text doesn't need it.
         private func setTypingStyleIfHidden(_ view: UITextView) {
             let size = (view.typingAttributes[.font] as? UIFont)?.pointSize ?? 0
-            guard view.textStorage.length == 0 || size < 1 else { return }
+            let height = (view.typingAttributes[.paragraphStyle] as? NSParagraphStyle)?.minimumLineHeight ?? 0
+            guard view.textStorage.length == 0 || size < 1 || height > 0 else { return }
             view.typingAttributes = MarkdownStyler.baseAttributes()
         }
 
@@ -799,6 +802,7 @@ struct MarkdownEditor: UIViewRepresentable {
                 parent.text = markdown
             }
             restyle()
+            if probeFix { setTypingStyleIfHidden(view) }
             updateSlashSuggestions(view)
             if parent.isFocusMode { centerCaret(view) }
         }
@@ -832,7 +836,12 @@ struct MarkdownEditor: UIViewRepresentable {
         /// Scrolls just far enough that the caret is on screen. An edit made here, such as Return, takes the place of
         /// the text view's own typing, so the text view doesn't scroll to it. Focus mode places the caret itself.
         private func keepCaretInView(_ view: UITextView, below room: CGFloat = 40) {
-            guard view.isScrollEnabled, !parent.isFocusMode else { return }
+            guard view.isScrollEnabled else { return }
+            if parent.isFocusMode {
+                // The text view starts a scroll of its own after this, which moved the line off its place.
+                if probeFix { DispatchQueue.main.async { [weak self, weak view] in if let view { self?.centerCaret(view) } } }
+                return
+            }
             // Next turn of the run loop, once the text view has laid out the new line and sized itself to it.
             DispatchQueue.main.async { [weak view] in
                 guard let view, view.isScrollEnabled, let range = view.selectedTextRange else { return }
@@ -852,7 +861,7 @@ struct MarkdownEditor: UIViewRepresentable {
                     offset = caret.maxY + room - view.bounds.height + inset.bottom
                 }
                 offset = max(offset, -inset.top)
-                guard abs(offset - view.contentOffset.y) > 0.5 else { return }
+                guard probeFix || abs(offset - view.contentOffset.y) > 0.5 else { return }
                 view.setContentOffset(CGPoint(x: view.contentOffset.x, y: offset), animated: false)
             }
         }

@@ -12,13 +12,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        partial: ["0", "1"]
+        include:
+          - {partial: "0", fix: "0"}
+          - {partial: "0", fix: "1"}
+          - {partial: "1", fix: "0"}
     steps:
       - uses: actions/checkout@v7
       - run: |
           udid=$(python3 tools/pick_simulator.py iPad)
           tools/boot_simulator.sh "$udid"
-          TEST_RUNNER_PROBE_PARTIAL=${{ matrix.partial }} xcodebuild test -quiet -project Lamplight.xcodeproj -scheme Lamplight \
+          TEST_RUNNER_PROBE_FIX=${{ matrix.fix }} TEST_RUNNER_PROBE_PARTIAL=${{ matrix.partial }} xcodebuild test -quiet -project Lamplight.xcodeproj -scheme Lamplight \
             -destination "platform=iOS Simulator,id=$udid" \
             -only-testing:LamplightTests/EditorNavigationTests -only-testing:LamplightTests/EditorCaretTests \
             -resultBundlePath "$RUNNER_TEMP/p.xcresult" CODE_SIGNING_ALLOWED=NO || true
