@@ -152,6 +152,11 @@ Duo's first run and on #39: "LamplightUITests-Runner ... Early unexpected exit, 
 bootstrapping", with no test run. Cause not known. The UI jobs now start the tests once more when that exact message
 appears. A test that runs and fails is never run again.
 
+**No Mac to run on** (2026-12-30, PR #45): a run's three Mac jobs ended as "cancelled" with no steps after 15 minutes.
+Their annotation said "The job was not acquired by Runner of type hosted even after multiple attempts". GitHub had no
+`xcode-27` machine free, and nothing was built or tested. Start the run again from its page. Claude's GitHub access
+can't: the re-run call answers 403.
+
 **The keyboard's first-use lesson** (2026-11-23, PR #42, phone UI job, seen in the `screens-iPhone` recording): the
 first test that brought up the keyboard on a new simulator got a sheet over the keyboard, "Speed up your typing by
 sliding your finger across the letters to compose a word", with a Continue button. The page and its Done button were
@@ -211,7 +216,7 @@ These are in the `CLAUDE.md` rules. Here is why:
 
 - Edits made through `Coordinator.apply` skip UIKit's own scroll to the caret, so `keepCaretInView` does it.
 - The text view's caret rectangle includes the space before and after a paragraph, so the caret hung above headings and
-  section titles. `MarkdownUITextView.caretRect` trims it.
+  section titles. `MarkdownUITextView.caretRect` fits it to the letters.
 - Setting `UITextView.typingAttributes` makes the text view lose the size of the text after the caret. Its content size
   shrinks, the page is moved up to fit, and it comes back in steps as the text is laid out again. With text below the
   caret that is a jump of thousands of points. It is now set only on an empty line at the end, and beside a photo when the
@@ -229,9 +234,23 @@ These are in the `CLAUDE.md` rules. Here is why:
   is now `textContainerInset`, not `contentInset`), and
   `_updateContentSize` puts the page back where it was when the page's size catches up, undoing a scroll made just
   before. So `keepCaretInView` finishes the layout first, sets the offset on the next turn, and looks again on the one after.
+- The page scrolls by the whole line the caret is on (`caretLineRect`), not by the caret, which is shorter. When it went by
+  the caret, `testTypingAtTheEndOfALongPageDoesNotJump` failed in one Mac run of two with the page moving back 16 points
+  (PR #45). That the two scroll targets disagreed is a guess from reading the code. The test now prints the page's place at
+  each look if it fails again.
 - An empty last line is as tall as the line above it (a photo, a heading) until the typing style is reset, because it takes
   its height from the typing style, and that keeps the old line's style after Return.
 - `scrollRectToVisible` is clamped by a content size that lags, so the offset is worked out by hand.
+
+**What typing in Meta's Muse does** (2026-12-30, two screen recordings from an iPhone, read frame by frame at 60 frames a
+second). It was the model for the editor's caret and the pill above the keyboard:
+
+- A typed letter and the caret land in the same frame. Nothing fades, glides or bounces.
+- Return moves the text up by exactly one line, also in one frame. So don't animate the page while typing.
+- The caret is centered on the letters and has the same height on every line. Ours was as tall as the line with its line
+  spacing, so it hung below the letters. `MarkdownUITextView.caretRect` now works it out from the font and the baseline.
+- The controls are one floating glass pill with a plain "+", which swells a little under a finger
+  (`UIGlassEffect.isInteractive`). There is no haptic feedback (the person said so).
 
 ## iCloud and files
 

@@ -151,16 +151,77 @@ final class MarkdownUITextView: UITextView {
         onLayout?()
     }
 
-    /// The text view draws the caret as tall as the whole line, which includes the space a heading or a section
-    /// title has above and below it. That left the caret hanging above the text it belonged to.
+    /// The caret is as tall as the letters and centered on them, on every kind of line.
+    ///
+    /// The text view draws it as tall as the whole line, which includes the space between lines and the space a heading
+    /// or a section title has above and below it. That left the caret hanging above or below the text it belonged to.
     override func caretRect(for position: UITextPosition) -> CGRect {
         var rect = super.caretRect(for: position)
         let length = textStorage.length
         let caret = offset(from: beginningOfDocument, to: position)
         let text = textStorage.string as NSString
-        // A page with no text has no style to take the caret's size from, so the text view draws it at its own small
-        // default until a letter is typed. Draw it as tall as a line of body text. Done here, where the caret is
-        // sized, so it holds however the page came to be empty.
+        // A page with no text, or an empty last line, has no letters to take a size from. The text view draws the caret
+        // at its own small default on an empty page. Draw it as it will be once a letter is typed.
+        if length == 0 || (caret == length && text.character(at: length - 1) == 0x0A) {
+            rect.size.height = MarkdownStyler.bodyFont().lineHeight
+            return rect
+        }
+        guard caret >= 0, caret <= length else { return rect }
+
+        // The line the text view put the caret on. Where a line wraps, the same place in the text is the end of one line
+        // and the start of the next, so look at the character before it if the one after is on another line.
+        let middle = rect.midY - textContainerInset.top
+        for index in [min(caret, length - 1), caret - 1] where index >= 0 {
+            var glyphs = NSRange()
+            let line = layoutManager.lineFragmentRect(
+                forGlyphAt: layoutManager.glyphIndexForCharacter(at: index), effectiveRange: &glyphs
+            )
+            guard line.minY - 1 <= middle, middle <= line.maxY + 1 else { continue }
+            // Beside a photo the caret is as tall as the photo.
+            // Look at the start of its line: the line break at the end of a photo's line isn't marked as the photo's.
+            let characters = layoutManager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+            guard characters.length > 0,
+                  textStorage.attribute(.mediaFile, at: characters.location, effectiveRange: nil) == nil
+            else { return rect }
+            guard let font = caretFont(at: caret, in: characters) else { return rect }
+            // An empty line has no letter to give its baseline: the text view reports the bottom of the line. A letter
+            // typed there would sit at the top of the line, with the space between lines under it.
+            let isEmpty = characters.length == 1 && text.character(at: characters.location) == 0x0A
+            let top = isEmpty
+                ? line.minY
+                : line.minY + layoutManager.location(forGlyphAt: glyphs.location).y - font.ascender
+            let height = font.ascender - font.descender
+            guard top >= line.minY - 2, top + height <= line.maxY + 2 else { return rect }
+            rect.origin.y = textContainerInset.top + top
+            rect.size.height = height
+            return rect
+        }
+        return rect
+    }
+
+    /// The font of the letter before the caret, or after it at the start of a line. Hidden Markdown symbols have a font
+    /// of almost no size, so they are passed over.
+    private func caretFont(at caret: Int, in line: NSRange) -> UIFont? {
+        for index in [caret - 1, caret] where NSLocationInRange(index, line) {
+            if let font = textStorage.attribute(.font, at: index, effectiveRange: nil) as? UIFont, font.pointSize > 1 {
+                return font
+            }
+        }
+        var largest: UIFont?
+        textStorage.enumerateAttribute(.font, in: line) { value, _, _ in
+            if let font = value as? UIFont, font.pointSize > max(largest?.pointSize ?? 0, 1) { largest = font }
+        }
+        return largest
+    }
+
+    /// The line the caret is on, from its top to the space under it, without the space a heading or a section title has
+    /// around it. The page scrolls by this and not by the caret: the text view scrolls to the foot of the line too, and
+    /// with two different targets the page moved back and forth while typing at the end.
+    func caretLineRect(for position: UITextPosition) -> CGRect {
+        var rect = super.caretRect(for: position)
+        let length = textStorage.length
+        let caret = offset(from: beginningOfDocument, to: position)
+        let text = textStorage.string as NSString
         if length == 0 {
             rect.size.height = max(rect.height, ceil(MarkdownStyler.bodyFont().lineHeight))
             return rect
@@ -899,7 +960,7 @@ struct MarkdownEditor: UIViewRepresentable {
         private func scrollToCaret(_ view: UITextView, typed: Bool) {
             let room: CGFloat = typed ? 40 : 8
             guard let range = view.selectedTextRange else { return }
-            let caret = view.caretRect(for: range.end)
+            let caret = (view as? MarkdownUITextView)?.caretLineRect(for: range.end) ?? view.caretRect(for: range.end)
             guard caret.minY.isFinite, caret.maxY.isFinite else { return }
             // The target is worked out here, not by the scroll view, which holds back from content its size
             // doesn't include yet. The text view's size can lag a moment behind the new line.
@@ -1082,7 +1143,7 @@ struct MarkdownEditor: UIViewRepresentable {
         /// Scrolls so the line being written sits a little above the middle of the screen.
         private func centerCaret(_ view: UITextView) {
             guard view.isScrollEnabled, let range = view.selectedTextRange else { return }
-            let caret = view.caretRect(for: range.end)
+            let caret = (view as? MarkdownUITextView)?.caretLineRect(for: range.end) ?? view.caretRect(for: range.end)
             let height = view.bounds.height
             let wanted = caret.midY - height * 0.4
             let minimum = -view.adjustedContentInset.top

@@ -125,7 +125,8 @@ final class EditorCaretTests: EditorTestCase {
                     found.append(String(
                         format: "character %d (%@), look %d: caret moved %.0f, page moved %.0f",
                         number, character == "\n" ? "return" : String(character), index, caret, page
-                    ))
+                    ) + " (" + reading("now", of: view).summary + ", page at "
+                        + moments.map { String(format: "%.0f", $0.offset) }.joined(separator: " ") + ")")
                     break
                 }
             }
@@ -336,5 +337,93 @@ final class EditorCaretTests: EditorTestCase {
         // The space under the last line lets it come up to just under the middle, a little lower than other lines sit.
         let place = caret / view.bounds.height
         XCTAssertTrue((0.35...0.5).contains(place), "The last line is \(Int(place * 100))% of the way down in focus mode.")
+    }
+
+    /// The caret included the space between lines, so it hung below the letters on every line of body text.
+    func testCaretIsCenteredOnTheLettersAndKeepsItsHeight() throws {
+        let markdown = Self.paragraph + "\n\n" + Self.paragraph + "\n\nA **bold** word here.\n- a list item\nThe last line."
+        let view = try editorTextView(markdown: markdown)
+        XCTAssertTrue(view.becomeFirstResponder(), "The text view wouldn't take focus.")
+        let font = MarkdownStyler.bodyFont()
+        let text = view.text as NSString
+        var problems: [String] = []
+        // Early in a wrapped paragraph, at its end, on the empty line after it, by bold text, in a list, at the end.
+        for (name, place) in [
+            ("the first line", 10), ("a wrapped line", (Self.paragraph as NSString).length - 10),
+            ("a paragraph's end", (Self.paragraph as NSString).length),
+            ("an empty line", (Self.paragraph as NSString).length + 1),
+            ("a bold word", text.range(of: "bold").location + 4), ("a list item", text.range(of: "list item").location + 4),
+            ("the last line", text.length),
+        ] {
+            view.selectedRange = NSRange(location: place, length: 0)
+            settle(0.05)
+            let caret = view.caretRect(for: try XCTUnwrap(view.selectedTextRange?.end))
+            let layout = view.layoutManager
+            let index = min(place, text.length - 1)
+            var glyphs = NSRange()
+            let line = layout.lineFragmentRect(forGlyphAt: layout.glyphIndexForCharacter(at: index), effectiveRange: &glyphs)
+            // An empty line has no letter to measure, so it is where a letter typed there would be.
+            let isEmpty = name == "an empty line"
+            let ascent = isEmpty ? font.ascender : layout.location(forGlyphAt: glyphs.location).y
+            let baseline = view.textContainerInset.top + line.minY + ascent
+            let letters = baseline - font.capHeight / 2
+            if abs(caret.height - font.lineHeight) > 2 || abs(caret.midY - letters) > 2 {
+                problems.append(String(
+                    format: "%@: caret %.1f tall, centered at %.1f. A line is %.1f and the letters are centered at %.1f",
+                    name, caret.height, caret.midY, font.lineHeight, letters
+                ))
+            }
+        }
+        XCTAssertTrue(problems.isEmpty, problems.joined(separator: "\n"))
+    }
+
+    /// Typing the first letter on an empty line in the middle of a page leaves the caret at the same height.
+    func testCaretStaysLevelWhenAnEmptyLineGetsItsFirstLetter() throws {
+        let view = try editorTextView(markdown: "One line.\n\nAnother line.")
+        XCTAssertTrue(view.becomeFirstResponder(), "The text view wouldn't take focus.")
+        view.selectedRange = NSRange(location: 10, length: 0)
+        settle(0.1)
+        let empty = view.caretRect(for: try XCTUnwrap(view.selectedTextRange?.end))
+        type("a", into: view)
+        settle()
+        let typed = view.caretRect(for: try XCTUnwrap(view.selectedTextRange?.end))
+        XCTAssertEqual(empty.minY, typed.minY, accuracy: 1.5, "The caret moved with the first letter on an empty line.")
+        XCTAssertEqual(empty.height, typed.height, accuracy: 1.5, "The caret changed height with the first letter.")
+    }
+
+    /// Beside a photo the caret is as tall as the photo, with words after it or without.
+    func testCaretBesideAPhotoIsAsTallAsThePhoto() throws {
+        let photo = PhotoRef(fileName: "A.jpg", width: 1200, height: 600)
+        for markdown in ["Before.\n![](photos/A.jpg)\nAfter.", "Before.\n![](photos/A.jpg)"] {
+            let view = try editorTextView(markdown: markdown, photos: [photo])
+            XCTAssertTrue(view.becomeFirstResponder(), "The text view wouldn't take focus.")
+            let place = NSMaxRange((view.text as NSString).range(of: "![](photos/A.jpg)"))
+            view.selectedRange = NSRange(location: place, length: 0)
+            settle(0.1)
+            let caret = view.caretRect(for: try XCTUnwrap(view.selectedTextRange?.end))
+            XCTAssertGreaterThan(caret.height, 150, "The caret beside a photo is only \(caret.height) tall in \(markdown).")
+        }
+    }
+
+    /// The bar above the keyboard fits a phone and stays no wider than the text on an iPad.
+    func testTheFormatBarIsAPillThatFits() throws {
+        let view = try editorTextView(markdown: "Some words.")
+        let bar = try XCTUnwrap(view.inputAccessoryView, "The editor has no bar above the keyboard.")
+        for width in [CGFloat(320), 402, 1180] {
+            let holder = UIView(frame: CGRect(x: 0, y: 0, width: width, height: 100))
+            holder.addSubview(bar)
+            NSLayoutConstraint.activate([
+                bar.leadingAnchor.constraint(equalTo: holder.leadingAnchor),
+                bar.trailingAnchor.constraint(equalTo: holder.trailingAnchor),
+                bar.topAnchor.constraint(equalTo: holder.topAnchor),
+            ])
+            holder.layoutIfNeeded()
+            let pill = try XCTUnwrap(bar.subviews.first { $0 is UIVisualEffectView })
+            XCTAssertGreaterThanOrEqual(pill.frame.minX, 0, "At \(width) the pill starts off the screen.")
+            XCTAssertLessThanOrEqual(pill.frame.maxX, width, "At \(width) the pill runs off the screen.")
+            XCTAssertLessThanOrEqual(pill.frame.width, Theme.readingWidth, "At \(width) the pill is wider than the text.")
+            XCTAssertGreaterThanOrEqual(pill.frame.width, min(width, Theme.readingWidth) - 40, "At \(width) the pill is too narrow.")
+            bar.removeFromSuperview()
+        }
     }
 }
