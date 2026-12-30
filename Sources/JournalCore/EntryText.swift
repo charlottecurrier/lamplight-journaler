@@ -33,17 +33,22 @@ extension Entry {
 
 enum EntryText {
     static func summarize(body: String, answersFirst: Bool, maxPreview: Int = 180) -> EntrySummary {
-        let lines = body
+        // Each line as it is shown, and whether it holds a rating.
+        let found = body
             .split(whereSeparator: { $0.isNewline })
             .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty && !isSection($0) && !isPicture($0) && !(answersFirst && isUnrated($0)) }
+            .filter { !isSection($0) && !isPicture($0) }
+            // Stars nobody filled in say nothing about an entry. The words beside them stay.
+            .map { (text: answersFirst ? withoutEmptyRatings($0) : $0, rated: hasRating($0)) }
+            .filter { !$0.text.isEmpty }
+        let lines = found.map(\.text)
         guard !lines.isEmpty else { return EntrySummary(title: "", preview: "") }
 
         func isHeading(_ line: String) -> Bool { line.hasPrefix("#") }
 
         // Words make a better title than stars, so a rating is the title only if there is nothing else.
         var titleIndex = lines.firstIndex { !StarRating.isOnlyStars($0) } ?? 0
-        if answersFirst, let firstAnswer = lines.firstIndex(where: { !isHeading($0) && !hasRating($0) })
+        if answersFirst, let firstAnswer = found.firstIndex(where: { !isHeading($0.text) && !$0.rated })
             ?? lines.firstIndex(where: { !isHeading($0) }) {
             titleIndex = firstAnswer
         }
@@ -75,11 +80,23 @@ enum EntryText {
         return doc.lines.count == 1 && doc.lines[0].kind == .media
     }
 
-    /// A line with stars nobody filled in, which says nothing about the entry.
-    private static func isUnrated(_ line: String) -> Bool {
-        guard line.contains("\u{2606}") else { return false }
+    /// The line without any rating that has no star filled in.
+    private static func withoutEmptyRatings(_ line: String) -> String {
+        guard line.contains("\u{2606}") else { return line }
         let doc = MarkdownDocument(line)
-        return doc.lines.count == 1 && StarRating.isUnrated(doc, doc.lines[0])
+        guard doc.lines.count == 1 else { return line }
+        let unrated = StarRating.runs(in: doc, line: doc.lines[0]).filter { $0.filled == 0 }
+        guard !unrated.isEmpty else { return line }
+        var units = doc.units
+        for run in unrated.reversed() {
+            // One of the two spaces around the stars goes with them.
+            let hasSpaces = run.range.lowerBound > 0 && units[run.range.lowerBound - 1] == 0x20
+                && run.range.upperBound < units.count && units[run.range.upperBound] == 0x20
+            units.removeSubrange(run.range.lowerBound..<(run.range.upperBound + (hasSpaces ? 1 : 0)))
+        }
+        let rest = String(decoding: units, as: UTF16.self).trimmingCharacters(in: .whitespaces)
+        // Only a list, quote or heading mark is left: the line was nothing but stars.
+        return rest.allSatisfy { "-*+>#[] ".contains($0) } ? "" : rest
     }
 
     private static func hasRating(_ line: String) -> Bool {

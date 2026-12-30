@@ -66,6 +66,14 @@ final class EditorRatingTests: EditorTestCase {
         XCTAssertEqual(view.text, "Energy ☆☆☆☆☆\n")
     }
 
+    func testStarsAreNotFilledInOnATemplate() throws {
+        let view = try editorTextView(markdown: "Energy ☆☆☆☆☆\n")
+        let editor = try coordinator(view)
+        editor.parent.fillsStars = false
+        XCTAssertFalse(editor.tapMark(at: middle(of: 9, in: view), in: view))
+        XCTAssertEqual(view.text, "Energy ☆☆☆☆☆\n")
+    }
+
     func testAddingARatingAndTypingAfterIt() throws {
         let view = try editorTextView(markdown: "")
         XCTAssertTrue(view.becomeFirstResponder())

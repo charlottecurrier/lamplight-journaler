@@ -274,6 +274,8 @@ struct MediaContext {
 struct MarkdownEditor: UIViewRepresentable {
     @Binding var text: String
     var isEditable = true
+    /// Tapping a star fills in a rating. Off for a template, whose stars are filled in by the entries made from it.
+    var fillsStars = true
     /// Keeps the line being written near the middle of the screen.
     var isFocusMode = false
     /// Bring up the keyboard when the editor appears.
@@ -991,7 +993,7 @@ struct MarkdownEditor: UIViewRepresentable {
             let selection = view.selectedRange
             let kept = selection.location..<(selection.location + selection.length)
             guard let edit = MarkdownEditing.toggleCheckbox(in: view.text, near: character, keeping: kept)
-                ?? StarRating.tapped(in: view.text, at: character, keeping: kept)
+                ?? (parent.fillsStars ? StarRating.tapped(in: view.text, at: character, keeping: kept) : nil)
             else { return false }
 
             // Both work even while reading. Replace just the symbols, and leave the caret alone: the text stays the

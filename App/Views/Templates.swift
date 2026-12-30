@@ -217,7 +217,7 @@ private struct TemplatePage: View {
                 .font(Theme.serif(.footnote))
                 .foregroundStyle(Theme.inkSecondary)
 
-            MarkdownEditor(text: $text, controller: controller)
+            MarkdownEditor(text: $text, fillsStars: false, controller: controller)
                 .overlay(alignment: .topLeading) {
                     if text.isEmpty {
                         Text("Write your template here…")

@@ -113,7 +113,14 @@ final class StarRatingTests: XCTestCase {
 
     func testStarsNotFilledInAreLeftOutOfAnEntrysSummary() {
         let summary = EntryText.summarize(body: "Energy ☆☆☆\n\nA walk.\n", answersFirst: true)
-        XCTAssertEqual(summary, EntrySummary(title: "A walk.", preview: ""))
+        XCTAssertEqual(summary, EntrySummary(title: "A walk.", preview: "Energy"))
+        XCTAssertEqual(EntryText.summarize(body: "☆☆☆\nA walk.\n", answersFirst: true).preview, "")
+        XCTAssertEqual(EntryText.summarize(body: "- ☆☆☆\nA walk.\n", answersFirst: true).preview, "")
+    }
+
+    func testWordsBesideEmptyStarsStayInTheSummary() {
+        let summary = EntryText.summarize(body: "Energy ☆☆☆☆☆ tired all day", answersFirst: true)
+        XCTAssertEqual(summary.title, "Energy tired all day")
     }
 
     func testStarsAreNotWords() {
@@ -147,5 +154,9 @@ final class StarRatingTests: XCTestCase {
     func testTheCaretStartsAfterTheStars() {
         XCTAssertEqual(TemplateText.initialCaret(inEditorText: template), 15)
         XCTAssertEqual(TemplateText.initialCaret(inEditorText: "## Sleep\n☆☆☆"), 12)
+        // Under a section too, so typing never lands on the section's own line.
+        XCTAssertEqual(TemplateText.initialCaret(inEditorText: "--- In ---\nA ☆☆☆\nB ☆☆☆\n"), 23)
+        // A heading with stars is the next question, not stars under this one.
+        XCTAssertEqual(TemplateText.initialCaret(inEditorText: "## Day\n## Mood ☆☆☆\n\n"), 6)
     }
 }
