@@ -225,4 +225,55 @@ final class EditorCaretTests: EditorTestCase {
         XCTAssertGreaterThan(most, 0, "No edits were seen, so nothing was measured.")
         XCTAssertLessThan(most, 200, "One key press restyled \(most) of \(length) characters.")
     }
+
+    /// Only the lines that change are styled while typing, so the page has to end up looking as it would if all of it
+    /// were styled at once.
+    func testAPageTypedInLooksTheSameAsOneStyledWhole() throws {
+        let view = try editorTextView(markdown: Self.sectionedMarkdown() + "Look here.\n\n" + Self.sectionedMarkdown())
+        XCTAssertTrue(view.becomeFirstResponder(), "The text view wouldn't take focus.")
+        placeCaret(after: "Look here.", in: view)
+        type("\n# A heading\nwith **bold** words\n- one\ntwo\n\n\n--- Evening ---\n> said\n\n```\ncode", into: view)
+        for _ in 0..<12 { view.deleteBackward() }
+        type("\nand on", into: view)
+        settle(0.1)
+
+        let whole = NSTextStorage(string: view.text)
+        MarkdownStyler.apply(to: whole, document: MarkdownDocument(view.text), selection: view.selectedRange)
+        var differences: [String] = []
+        for index in 0..<whole.length {
+            let typed = view.textStorage.attributes(at: index, effectiveRange: nil)
+            let wanted = whole.attributes(at: index, effectiveRange: nil)
+            for key in [NSAttributedString.Key.font, .paragraphStyle, .kern, .foregroundColor] {
+                var a = typed[key] as? NSObject
+                var b = wanted[key] as? NSObject
+                if let x = a as? UIColor, let y = b as? UIColor {
+                    a = x.resolvedColor(with: view.traitCollection)
+                    b = y.resolvedColor(with: view.traitCollection)
+                }
+                if a != b { differences.append("character \(index), \(key.rawValue)") }
+            }
+        }
+        XCTAssertTrue(
+            differences.isEmpty,
+            "\(differences.count) differences.\n" + differences.prefix(6).joined(separator: "\n") + "\n" + view.text.suffix(1400)
+        )
+    }
+
+    /// A photo's line is as tall as the photo. The line started after it is a line of text.
+    func testTheLineAfterAPhotoIsAsTallAsText() throws {
+        let photo = PhotoRef(fileName: "A.jpg", width: 1200, height: 900)
+        let view = try editorTextView(markdown: "Before.\n![](photos/A.jpg)", photos: [photo])
+        XCTAssertTrue(view.becomeFirstResponder(), "The text view wouldn't take focus.")
+        view.selectedRange = NSRange(location: (view.text as NSString).length, length: 0)
+        settle(0.2)
+        type("\n", into: view)
+        settle()
+        XCTAssertTrue(view.text.hasSuffix("\n"), "Return didn't add a line.")
+        let empty = view.caretRect(for: view.endOfDocument)
+        let line = MarkdownStyler.bodyFont().lineHeight
+        XCTAssertLessThan(empty.height, line * 1.8, "The caret after a photo is \(empty.height) tall. A line is \(line).")
+        type("a", into: view)
+        settle()
+        XCTAssertEqual(view.caretRect(for: view.endOfDocument).minY, empty.minY, accuracy: 3, "The caret moved when a letter was typed after a photo.")
+    }
 }

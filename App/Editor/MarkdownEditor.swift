@@ -681,7 +681,12 @@ struct MarkdownEditor: UIViewRepresentable {
         /// came to. Styling all of the text for every key press threw away the layout of the whole page, which moved the
         /// page and the caret by itself. `force` styles all of it, for when colors or the text size changed.
         func restyle(force: Bool = false) {
-            guard let view = textView, view.markedTextRange == nil else { return }
+            guard let view = textView else { return }
+            // Text still being composed is left alone. If all of the page was due a new style, it gets it afterwards.
+            guard view.markedTextRange == nil else {
+                if force { styled = nil }
+                return
+            }
             let document = analysis(for: view.text ?? "")
             let editing = parent.isEditable && view.isFirstResponder
             let selection = view.selectedRange
@@ -709,13 +714,16 @@ struct MarkdownEditor: UIViewRepresentable {
             )
         }
 
-        /// The first letter on an empty page has nothing to take its style from, so it is given the body's.
+        /// Gives what is typed next the body's style where the text view's own choice would be wrong to look at: on an
+        /// empty page, which has no text to take a style from, and beside a photo, whose own line is hidden text as
+        /// tall as the photo. A line break typed there would leave a new line that tall.
         ///
-        /// Only on an empty page. Setting a text view's typing style makes it scroll to somewhere it isn't going and
-        /// back, which threw the page off by several rows. Anywhere else the line is styled right after each letter,
-        /// before it is drawn, so typed text doesn't need it.
-        private func setTypingStyleOnEmptyPage(_ view: UITextView) {
-            guard view.textStorage.length == 0 else { return }
+        /// Only there. Setting a text view's typing style makes it scroll to somewhere it isn't going and back, which
+        /// threw the page off by several rows. Anywhere else the line is styled right after each letter, before it is
+        /// drawn, so typed text doesn't need it.
+        private func setTypingStyleIfHidden(_ view: UITextView) {
+            let size = (view.typingAttributes[.font] as? UIFont)?.pointSize ?? 0
+            guard view.textStorage.length == 0 || size < 1 else { return }
             view.typingAttributes = MarkdownStyler.baseAttributes()
         }
 
@@ -723,7 +731,7 @@ struct MarkdownEditor: UIViewRepresentable {
 
         func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
             guard parent.isEditable, !isApplyingEdit, textView.markedTextRange == nil else { return true }
-            setTypingStyleOnEmptyPage(textView)
+            setTypingStyleIfHidden(textView)
 
             let replaced = range.location..<(range.location + range.length)
             // Pasted or dictated text can be Markdown, such as "- [ ] milk". Turn it into editor form as it goes in.
