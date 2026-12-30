@@ -234,6 +234,10 @@ These are in the `CLAUDE.md` rules. Here is why:
   is now `textContainerInset`, not `contentInset`), and
   `_updateContentSize` puts the page back where it was when the page's size catches up, undoing a scroll made just
   before. So `keepCaretInView` finishes the layout first, sets the offset on the next turn, and looks again on the one after.
+- The page scrolls by the whole line the caret is on (`caretLineRect`), not by the caret, which is shorter. When it went by
+  the caret, `testTypingAtTheEndOfALongPageDoesNotJump` failed in one Mac run of two with the page moving back 16 points
+  (PR #45). That the two scroll targets disagreed is a guess from reading the code. The test now prints the page's place at
+  each look if it fails again.
 - An empty last line is as tall as the line above it (a photo, a heading) until the typing style is reset, because it takes
   its height from the typing style, and that keeps the old line's style after Return.
 - `scrollRectToVisible` is clamped by a content size that lags, so the offset is worked out by hand.

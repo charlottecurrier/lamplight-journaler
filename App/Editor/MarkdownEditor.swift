@@ -214,6 +214,40 @@ final class MarkdownUITextView: UITextView {
         return largest
     }
 
+    /// The line the caret is on, from its top to the space under it, without the space a heading or a section title has
+    /// around it. The page scrolls by this and not by the caret: the text view scrolls to the foot of the line too, and
+    /// with two different targets the page moved back and forth while typing at the end.
+    func caretLineRect(for position: UITextPosition) -> CGRect {
+        var rect = super.caretRect(for: position)
+        let length = textStorage.length
+        let caret = offset(from: beginningOfDocument, to: position)
+        let text = textStorage.string as NSString
+        if length == 0 {
+            rect.size.height = max(rect.height, ceil(MarkdownStyler.bodyFont().lineHeight))
+            return rect
+        }
+        // An empty last line has no text to fit the caret to.
+        guard caret >= 0, !(caret == length && text.character(at: length - 1) == 0x0A) else { return rect }
+        let index = min(caret, length - 1)
+        guard let style = textStorage.attribute(.paragraphStyle, at: index, effectiveRange: nil) as? NSParagraphStyle,
+              style.paragraphSpacingBefore > 0 || style.paragraphSpacing > 0
+        else { return rect }
+
+        let paragraph = text.paragraphRange(for: NSRange(location: index, length: 0))
+        var lineGlyphs = NSRange()
+        _ = layoutManager.lineFragmentRect(forGlyphAt: layoutManager.glyphIndexForCharacter(at: index), effectiveRange: &lineGlyphs)
+        let line = layoutManager.characterRange(forGlyphRange: lineGlyphs, actualGlyphRange: nil)
+        // Space before is left out of the first line of a paragraph, and space after is on its last line. The very
+        // first paragraph of the text has no space before it.
+        let before = (line.location == paragraph.location && paragraph.location > 0) ? style.paragraphSpacingBefore : 0
+        let after = NSMaxRange(line) >= NSMaxRange(paragraph) ? style.paragraphSpacing : 0
+        if before + after > 0, rect.height > before + after + 8 {
+            rect.origin.y += before
+            rect.size.height -= before + after
+        }
+        return rect
+    }
+
     private struct Shortcut {
         let id: String
         let title: String
@@ -926,7 +960,7 @@ struct MarkdownEditor: UIViewRepresentable {
         private func scrollToCaret(_ view: UITextView, typed: Bool) {
             let room: CGFloat = typed ? 40 : 8
             guard let range = view.selectedTextRange else { return }
-            let caret = view.caretRect(for: range.end)
+            let caret = (view as? MarkdownUITextView)?.caretLineRect(for: range.end) ?? view.caretRect(for: range.end)
             guard caret.minY.isFinite, caret.maxY.isFinite else { return }
             // The target is worked out here, not by the scroll view, which holds back from content its size
             // doesn't include yet. The text view's size can lag a moment behind the new line.
@@ -1109,7 +1143,7 @@ struct MarkdownEditor: UIViewRepresentable {
         /// Scrolls so the line being written sits a little above the middle of the screen.
         private func centerCaret(_ view: UITextView) {
             guard view.isScrollEnabled, let range = view.selectedTextRange else { return }
-            let caret = view.caretRect(for: range.end)
+            let caret = (view as? MarkdownUITextView)?.caretLineRect(for: range.end) ?? view.caretRect(for: range.end)
             let height = view.bounds.height
             let wanted = caret.midY - height * 0.4
             let minimum = -view.adjustedContentInset.top

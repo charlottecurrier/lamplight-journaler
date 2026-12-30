@@ -125,7 +125,8 @@ final class EditorCaretTests: EditorTestCase {
                     found.append(String(
                         format: "character %d (%@), look %d: caret moved %.0f, page moved %.0f",
                         number, character == "\n" ? "return" : String(character), index, caret, page
-                    ))
+                    ) + " (" + reading("now", of: view).summary + ", page at "
+                        + moments.map { String(format: "%.0f", $0.offset) }.joined(separator: " ") + ")")
                     break
                 }
             }
