@@ -221,6 +221,12 @@ These are in the `CLAUDE.md` rules. Here is why:
   2,300 to 3,600 points on nearly every letter and came back a moment later. Now only the lines that changed are styled
   (`MarkdownDocument.linesToRestyle`, `EditedSpan`), the page is laid out whole, and new files from iCloud no longer
   style the page again.
+- The text view also scrolls by itself after an edit. Seen by watching `contentOffset` with the call stack of each change:
+  it starts a slow scroll for each typed letter (in focus mode that pulled the line 21 points off its place), and
+  `_updateContentSize` puts the page back where it was when the page's size catches up, undoing a scroll made just
+  before. So `keepCaretInView` finishes the layout first, sets the offset on the next turn, and looks again on the one after.
+- The empty line after a photo is as tall as the photo until the typing style is reset, because an empty last line takes
+  its height from the typing style, and that keeps the photo line's height after Return.
 - `scrollRectToVisible` is clamped by a content size that lags, so the offset is worked out by hand.
 
 ## iCloud and files

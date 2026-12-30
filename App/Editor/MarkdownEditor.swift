@@ -239,8 +239,6 @@ final class MarkdownUITextView: UITextView {
 
 /// Notes which part of the text was edited since it was last styled, whoever edited it: the keyboard, autocorrect, an
 /// input method, undo or the editor itself.
-let probeFix = ProcessInfo.processInfo.environment["PROBE_FIX"] == "1" // PROBE
-
 private final class EditWatcher: NSObject, NSTextStorageDelegate {
     var span = EditedSpan()
 
@@ -314,7 +312,7 @@ struct MarkdownEditor: UIViewRepresentable {
         storage.addLayoutManager(layoutManager)
         // The page is laid out whole, from the top. Laying out only what is on screen guesses at the height of the rest,
         // and the caret and the page jump when a guess is put right. Only the lines that change are laid out again.
-        layoutManager.allowsNonContiguousLayout = ProcessInfo.processInfo.environment["PROBE_PARTIAL"] == "1" // PROBE
+        layoutManager.allowsNonContiguousLayout = false
         let container = NSTextContainer(size: CGSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
         container.widthTracksTextView = true
         layoutManager.addTextContainer(container)
@@ -776,7 +774,7 @@ struct MarkdownEditor: UIViewRepresentable {
             if parent.isFocusMode { centerCaret(textView) }
             // Moving with the arrow keys: the text view scrolls to the caret itself, but it can stop short when the
             // page it has laid out is not as tall as the page will be.
-            keepCaretInView(textView, below: 8)
+            keepCaretInView(textView, typed: false)
         }
 
         func textViewDidBeginEditing(_ textView: UITextView) {
@@ -802,7 +800,8 @@ struct MarkdownEditor: UIViewRepresentable {
                 parent.text = markdown
             }
             restyle()
-            if probeFix { setTypingStyleIfHidden(view) }
+            // The empty line after a photo has no characters to style, so its height comes from the typing style.
+            setTypingStyleIfHidden(view)
             updateSlashSuggestions(view)
             if parent.isFocusMode { centerCaret(view) }
         }
@@ -834,36 +833,50 @@ struct MarkdownEditor: UIViewRepresentable {
         }
 
         /// Scrolls just far enough that the caret is on screen. An edit made here, such as Return, takes the place of
-        /// the text view's own typing, so the text view doesn't scroll to it. Focus mode places the caret itself.
-        private func keepCaretInView(_ view: UITextView, below room: CGFloat = 40) {
+        /// the text view's own typing, so the text view doesn't scroll to it. In focus mode, puts the line back in its
+        /// place instead.
+        ///
+        /// The text view also moves the page itself, after the edit: it starts a scroll of its own for each typed
+        /// letter, and it goes back to where the page was when its size catches up with the text. So this runs on the
+        /// next turn of the run loop, which stops such a scroll, and looks once more on the turn after that.
+        private func keepCaretInView(_ view: UITextView, typed: Bool = true, lastLook: Bool = false) {
             guard view.isScrollEnabled else { return }
-            if parent.isFocusMode {
-                // The text view starts a scroll of its own after this, which moved the line off its place.
-                if probeFix { DispatchQueue.main.async { [weak self, weak view] in if let view { self?.centerCaret(view) } } }
-                return
-            }
-            // Next turn of the run loop, once the text view has laid out the new line and sized itself to it.
-            DispatchQueue.main.async { [weak view] in
-                guard let view, view.isScrollEnabled, let range = view.selectedTextRange else { return }
+            DispatchQueue.main.async { [weak self, weak view] in
+                guard let self, let view, view.isScrollEnabled else { return }
+                // The size of the page is up to date before anything is worked out from it.
+                view.layoutManager.ensureLayout(for: view.textContainer)
                 view.layoutIfNeeded()
-                let caret = view.caretRect(for: range.end)
-                guard caret.minY.isFinite, caret.maxY.isFinite else { return }
-                // The target is worked out here, not by the scroll view, which holds back from content its size
-                // doesn't include yet. The text view's size can lag a moment behind the new line.
-                let inset = view.adjustedContentInset
-                let visibleTop = view.contentOffset.y + inset.top
-                let visibleBottom = view.contentOffset.y + view.bounds.height - inset.bottom
-                var offset = view.contentOffset.y
-                if caret.minY - 12 < visibleTop {
-                    offset = caret.minY - 12 - inset.top
-                } else if caret.maxY + room > visibleBottom {
-                    // After typing, room for the space under the last line, as the text view leaves for a typed character.
-                    offset = caret.maxY + room - view.bounds.height + inset.bottom
+                if self.parent.isFocusMode {
+                    self.centerCaret(view)
+                } else {
+                    self.scrollToCaret(view, typed: typed)
                 }
-                offset = max(offset, -inset.top)
-                guard probeFix || abs(offset - view.contentOffset.y) > 0.5 else { return }
-                view.setContentOffset(CGPoint(x: view.contentOffset.x, y: offset), animated: false)
+                if !lastLook { self.keepCaretInView(view, typed: typed, lastLook: true) }
             }
+        }
+
+        private func scrollToCaret(_ view: UITextView, typed: Bool) {
+            let room: CGFloat = typed ? 40 : 8
+            guard let range = view.selectedTextRange else { return }
+            let caret = view.caretRect(for: range.end)
+            guard caret.minY.isFinite, caret.maxY.isFinite else { return }
+            // The target is worked out here, not by the scroll view, which holds back from content its size
+            // doesn't include yet. The text view's size can lag a moment behind the new line.
+            let inset = view.adjustedContentInset
+            let visibleTop = view.contentOffset.y + inset.top
+            let visibleBottom = view.contentOffset.y + view.bounds.height - inset.bottom
+            var offset = view.contentOffset.y
+            if caret.minY - 12 < visibleTop {
+                offset = caret.minY - 12 - inset.top
+            } else if caret.maxY + room > visibleBottom {
+                // After typing, room for the space under the last line, as the text view leaves for a typed character.
+                offset = caret.maxY + room - view.bounds.height + inset.bottom
+            }
+            offset = max(offset, -inset.top)
+            // After typing it is set even if the page is already there, which stops a scroll the text view has started.
+            // When only the caret moved, a scroll may be the person's own finger, so it is left alone.
+            guard typed || abs(offset - view.contentOffset.y) > 0.5 else { return }
+            view.setContentOffset(CGPoint(x: view.contentOffset.x, y: offset), animated: false)
         }
 
         func apply(_ command: FormatCommand) {

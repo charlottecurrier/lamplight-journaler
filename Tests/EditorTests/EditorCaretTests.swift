@@ -201,6 +201,11 @@ final class EditorCaretTests: EditorTestCase {
         // The first letter brings the line to its place, which may scroll either way.
         view.insertText(" ")
         settle(0.2)
+        let place = view.contentOffset.y
+        view.insertText("a")
+        settle(0.6)
+        // The text view used to start a slow scroll of its own after each letter, which only showed after a pause.
+        XCTAssertEqual(view.contentOffset.y, place, accuracy: 2, "The page drifted after a letter in focus mode.")
         let found = jumps(typing: Self.sentence, into: view)
         XCTAssertTrue(found.isEmpty, report(found))
     }
