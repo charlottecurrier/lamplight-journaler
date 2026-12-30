@@ -73,19 +73,31 @@ class EditorTestCase: XCTestCase {
         RunLoop.main.run(until: Date().addingTimeInterval(seconds))
     }
 
+    /// What the entry page does when files may have come down from iCloud: hands the editor a new refresh token.
+    private(set) var refreshFiles: () -> Void = {}
+
     /// Lamplight's own editor, as the entry page builds it.
-    func editorTextView(markdown: String) throws -> MarkdownUITextView {
+    func editorTextView(
+        markdown: String, focusMode: Bool = false, wantsFocus: Bool = false, photos: [PhotoRef] = []
+    ) throws -> MarkdownUITextView {
         let box = Box(markdown)
         let binding = Binding<String>(get: { box.text }, set: { box.text = $0 })
-        let media = MediaContext(
-            photos: [], cached: { _, _ in nil }, load: { _, _ in nil }, onOpen: { _ in }, refreshToken: 0
-        )
-        let root = AnyView(
-            MarkdownEditor(text: binding, isEditable: true, wantsFocus: false, media: media)
-                .padding(.horizontal, 24)
-                .frame(width: Self.size.width, height: Self.size.height)
-        )
-        let host = UIHostingController(rootView: root)
+        func root(token: Int) -> AnyView {
+            let media = MediaContext(
+                photos: photos, cached: { _, _ in nil }, load: { _, _ in nil }, onOpen: { _ in }, refreshToken: token
+            )
+            return AnyView(
+                MarkdownEditor(text: binding, isEditable: true, isFocusMode: focusMode, wantsFocus: wantsFocus, media: media)
+                    .padding(.horizontal, 24)
+                    .frame(width: Self.size.width, height: Self.size.height)
+            )
+        }
+        let host = UIHostingController(rootView: root(token: 0))
+        var token = 0
+        refreshFiles = { [weak host] in
+            token += 1
+            host?.rootView = root(token: token)
+        }
         let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
         let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: .zero)
         window.frame = CGRect(origin: .zero, size: Self.size)

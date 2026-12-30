@@ -75,6 +75,26 @@ struct MDLine {
     var inlineMarkers: [Range<Int>]
 }
 
+/// The part of a text that has been replaced since some moment, kept up to date edit by edit.
+struct EditedSpan {
+    /// In offsets of the text as it is now. Nil if nothing was edited.
+    private(set) var range: Range<Int>?
+
+    /// Notes an edit. `edited` is where the new characters are, and `change` is how much longer the text became.
+    mutating func note(edited: Range<Int>, change: Int) {
+        guard let range else {
+            self.range = edited
+            return
+        }
+        // Where the edit ended before it was made. Anything after that has moved.
+        let oldEnd = edited.upperBound - change
+        let end = range.upperBound > oldEnd ? range.upperBound + change : edited.upperBound
+        self.range = min(range.lowerBound, edited.lowerBound)..<max(end, edited.upperBound)
+    }
+
+    mutating func clear() { range = nil }
+}
+
 struct MarkdownDocument {
     let units: [UInt16]
     let lines: [MDLine]
@@ -116,6 +136,38 @@ struct MarkdownDocument {
     func isActive(_ lineIndex: Int, selection: Range<Int>) -> Bool {
         let range = lines[lineIndex].range
         return selection.lowerBound <= range.upperBound && selection.upperBound >= range.lowerBound
+    }
+
+    /// The lines whose look may have changed since `old` was styled, so that typing styles a line or two and not the
+    /// whole page. `edited` is the part of this text that was replaced since then (see `EditedSpan`). A line outside it
+    /// holds the same characters as before, so it looks the same if it is the same kind of line, such as a paragraph
+    /// that hasn't become code by a fence typed above it, and the caret was on it then as it is now.
+    func linesToRestyle(
+        since old: MarkdownDocument, edited: Range<Int>?, wasActive: Set<Int>, isActive: Set<Int>
+    ) -> [Int] {
+        let shared = min(lines.count, old.lines.count)
+        var before = 0
+        var after = 0
+        if let edited {
+            while before < shared, lines[before].range.upperBound < edited.lowerBound { before += 1 }
+            while after < shared - before, lines[lines.count - 1 - after].range.lowerBound > edited.upperBound { after += 1 }
+        } else {
+            guard lines.count == old.lines.count else { return Array(lines.indices) }
+            before = shared
+        }
+        let shift = old.lines.count - lines.count
+        return lines.indices.filter { index in
+            let oldIndex: Int
+            if index < before {
+                oldIndex = index
+            } else if index >= lines.count - after {
+                oldIndex = index + shift
+            } else {
+                return true
+            }
+            return lines[index].kind != old.lines[oldIndex].kind
+                || isActive.contains(index) != wasActive.contains(oldIndex)
+        }
     }
 
     // MARK: Analysis

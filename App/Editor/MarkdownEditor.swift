@@ -237,6 +237,21 @@ final class MarkdownUITextView: UITextView {
     }
 }
 
+/// Notes which part of the text was edited since it was last styled, whoever edited it: the keyboard, autocorrect, an
+/// input method, undo or the editor itself.
+private final class EditWatcher: NSObject, NSTextStorageDelegate {
+    var span = EditedSpan()
+
+    func textStorage(
+        _ textStorage: NSTextStorage, didProcessEditing editedMask: NSTextStorage.EditActions,
+        range editedRange: NSRange, changeInLength delta: Int
+    ) {
+        // Styling is an edit too, but it changes no characters.
+        guard editedMask.contains(.editedCharacters) else { return }
+        span.note(edited: editedRange.location..<NSMaxRange(editedRange), change: delta)
+    }
+}
+
 // MARK: - Talking to the editor from SwiftUI
 
 /// Lets the toolbar and menus around the editor change the text: format it, add a template, bring up the keyboard.
@@ -295,8 +310,9 @@ struct MarkdownEditor: UIViewRepresentable {
         let storage = NSTextStorage()
         let layoutManager = RuleLayoutManager()
         storage.addLayoutManager(layoutManager)
-        // Long entries are laid out as they are shown, not all at once, as in a text view's own layout.
-        layoutManager.allowsNonContiguousLayout = true
+        // The page is laid out whole, from the top. Laying out only what is on screen guesses at the height of the rest,
+        // and the caret and the page jump when a guess is put right. Only the lines that change are laid out again.
+        layoutManager.allowsNonContiguousLayout = false
         let container = NSTextContainer(size: CGSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
         container.widthTracksTextView = true
         layoutManager.addTextContainer(container)
@@ -341,7 +357,8 @@ struct MarkdownEditor: UIViewRepresentable {
         private var didFocus = false
         /// The Markdown this view stands for, as last exchanged with SwiftUI. Tells an outside change from our own.
         private var syncedText = ""
-        private var styledSignature: StyleSignature?
+        private var styled: Styled?
+        private let watcher = EditWatcher()
         private var sizeObserver: NSObjectProtocol?
         private var lastFocusMode = false
 
@@ -358,12 +375,14 @@ struct MarkdownEditor: UIViewRepresentable {
         private var isSnapping = false
         private var lastCaret = 0
         private static let pictureSize: CGFloat = 1600
+        /// Space above and below the text while writing.
+        private static let pageTop: CGFloat = 8
+        private static let pageBottom: CGFloat = 40
 
-        /// What the last styling pass looked at. If none of it changed, the text needs no new styling.
-        private struct StyleSignature: Equatable {
-            var text: String
-            var activeLines: [Int]
-            var editing: Bool
+        /// What the last styling pass looked at. The next one styles only the lines that differ from it.
+        private struct Styled {
+            var document: MarkdownDocument
+            var activeLines: Set<Int>
             var media: MediaLayout?
         }
 
@@ -376,13 +395,16 @@ struct MarkdownEditor: UIViewRepresentable {
         func configure(_ view: MarkdownUITextView) {
             textView = view
             view.delegate = self
+            view.textStorage.delegate = watcher
             view.backgroundColor = .clear
             view.isEditable = parent.isEditable
             view.isSelectable = true
             view.isScrollEnabled = parent.isEditable
             view.alwaysBounceVertical = parent.isEditable
             view.keyboardDismissMode = .interactive
-            view.textContainerInset = UIEdgeInsets(top: 8, left: 0, bottom: parent.isEditable ? 40 : 8, right: 0)
+            view.textContainerInset = UIEdgeInsets(
+                top: Self.pageTop, left: 0, bottom: parent.isEditable ? Self.pageBottom : 8, right: 0
+            )
             view.textContainer.lineFragmentPadding = 0
             view.tintColor = Palette.accent.uiColor
             view.linkTextAttributes = [
@@ -400,7 +422,10 @@ struct MarkdownEditor: UIViewRepresentable {
             view.onAppearanceChange = { [weak self] in self?.restyle(force: true) }
             view.onLayout = { [weak self, weak view] in
                 guard let self, let view else { return }
-                if self.updateFocusInsets(view), self.parent.isFocusMode { self.centerCaret(view) }
+                if self.updateFocusInsets(view), self.parent.isFocusMode {
+                    self.centerCaret(view)
+                    self.keepCaretInView(view, typed: false)
+                }
                 self.noteWidth(view.bounds.width - view.textContainerInset.left - view.textContainerInset.right, restyleNow: false)
             }
             if let layout = view.layoutManager as? RuleLayoutManager {
@@ -454,7 +479,7 @@ struct MarkdownEditor: UIViewRepresentable {
             }
 
             // Photos may have been added or loaded since last time, which changes how tall their lines are.
-            if syncMedia() { restyle(force: true) }
+            if syncMedia() { restyle() }
 
             // The text was changed from outside, such as by a checklist tap in the reader or a new template.
             if parent.text != syncedText {
@@ -470,7 +495,11 @@ struct MarkdownEditor: UIViewRepresentable {
             if parent.isFocusMode != lastFocusMode {
                 lastFocusMode = parent.isFocusMode
                 updateFocusInsets(view)
-                if parent.isFocusMode { centerCaret(view) }
+                if parent.isFocusMode {
+                    centerCaret(view)
+                    // Once more when the page's size includes the new space.
+                    keepCaretInView(view, typed: false)
+                }
             }
 
             if parent.wantsFocus, parent.isEditable, !didFocus {
@@ -552,13 +581,13 @@ struct MarkdownEditor: UIViewRepresentable {
             }
             photosByFile = map
             let newAspects = map.mapValues { CGFloat($0.aspectRatio) }
-            var changed = newAspects != aspects
+            let changed = newAspects != aspects
             aspects = newAspects
             if media.refreshToken != mediaToken {
                 mediaToken = media.refreshToken
                 failed.removeAll()
+                // Drawn again, which asks for the missing ones. No line changes height, so nothing is styled again.
                 invalidatePictures()
-                changed = true
             }
             return changed
         }
@@ -568,10 +597,10 @@ struct MarkdownEditor: UIViewRepresentable {
             guard parent.media != nil, width.isFinite, width > 1, abs(width - mediaWidth) > 0.5 else { return }
             mediaWidth = width
             if restyleNow {
-                restyle(force: true)
+                restyle()
             } else {
                 // Called while the view is being laid out, so the text is restyled right after.
-                DispatchQueue.main.async { [weak self] in self?.restyle(force: true) }
+                DispatchQueue.main.async { [weak self] in self?.restyle() }
             }
         }
 
@@ -660,89 +689,91 @@ struct MarkdownEditor: UIViewRepresentable {
 
         // MARK: Styling
 
-        /// Styles the text. Skipped when neither the text nor the lines the cursor touches have changed.
+        /// Styles the lines that changed since the last time: the ones that were edited, and the ones the caret left or
+        /// came to. Styling all of the text for every key press threw away the layout of the whole page, which moved the
+        /// page and the caret by itself. `force` styles all of it, for when colors or the text size changed.
         func restyle(force: Bool = false) {
-            guard let view = textView, view.markedTextRange == nil else { return }
-            let text = view.text ?? ""
-            // A photo makes its line much taller than a line of text. Laying out only what is on screen guesses at
-            // those heights, so scrolling and typing below photos would jump. Text with photos is laid out whole.
-            let withPhotos = MediaLine.mayContain(text)
-            if view.layoutManager.allowsNonContiguousLayout == withPhotos {
-                view.layoutManager.allowsNonContiguousLayout = !withPhotos
+            guard let view = textView else { return }
+            // Text still being composed is left alone. If all of the page was due a new style, it gets it afterwards.
+            guard view.markedTextRange == nil else {
+                if force { styled = nil }
+                return
             }
-            let document = analysis(for: text)
+            let document = analysis(for: view.text ?? "")
             let editing = parent.isEditable && view.isFirstResponder
             let selection = view.selectedRange
             let range = selection.location..<(selection.location + selection.length)
-            let active = editing ? document.lines.indices.filter { document.isActive($0, selection: range) } : []
+            let active = Set(editing ? document.lines.indices.filter { document.isActive($0, selection: range) } : [])
             let media = mediaLayout()
-            let signature = StyleSignature(text: text, activeLines: active, editing: editing, media: media)
-            if force || signature != styledSignature {
-                let previous = styledSignature
-                styledSignature = signature
-                if !force, let previous, previous.text == signature.text, previous.media == signature.media {
-                    // Only the caret moved. Style the lines it left and the lines it came to, and leave the rest of
-                    // the page alone. Styling all of the text again for every key press threw away the layout of the
-                    // whole page, which moved the page by itself.
-                    let changed = Set(previous.activeLines).symmetricDifference(active).sorted()
-                    MarkdownStyler.restyle(
-                        lines: changed, in: view.textStorage, document: document, active: Set(active), media: media
-                    )
-                } else {
-                    MarkdownStyler.apply(
-                        to: view.textStorage, document: document, selection: editing ? selection : nil, media: media
-                    )
-                }
+            defer {
+                self.styled = Styled(document: document, activeLines: active, media: media)
+                watcher.span.clear()
             }
+            guard !force, let last = styled else {
+                MarkdownStyler.apply(
+                    to: view.textStorage, document: document, selection: editing ? selection : nil, media: media
+                )
+                return
+            }
+            var lines = Set(document.linesToRestyle(
+                since: last.document, edited: watcher.span.range, wasActive: last.activeLines, isActive: active
+            ))
+            if last.media != media {
+                lines.formUnion(document.lines.indices.filter { document.lines[$0].kind == .media })
+            }
+            MarkdownStyler.restyle(
+                lines: lines.sorted(), in: view.textStorage, document: document, active: active, media: media
+            )
         }
 
-        /// Typed text takes the style of the line the caret is on, not of the character before it, which could be
-        /// bold, or a hidden marker with no size. This is set when something is about to be typed, and only if the
-        /// text view's own choice would differ. It isn't set when the caret moves: setting it makes the text view
-        /// scroll to somewhere it isn't going and back, which threw the page off on every arrow press.
-        private func setTypingStyle(for view: UITextView, at caret: Int) {
-            let wanted = MarkdownStyler.typingAttributes(document: analysis(for: view.text), caret: caret)
-            guard !Self.sameTypingStyle(view.typingAttributes, wanted, traits: view.traitCollection) else { return }
-            view.typingAttributes = wanted
+        /// Gives what is typed next the body's style where the text view's own choice would show: on an empty page or
+        /// an empty last line, and for words composed beside a photo, whose own line is hidden text. Empty lines have no characters to style, so
+        /// their height comes from the typing style, and after Return that is still the style of the line above: as
+        /// tall as a photo, or as large as a heading.
+        ///
+        /// Only there, and only when it differs. Setting a text view's typing style makes it lose the size of the text
+        /// after the caret for a moment, and it moves the page up to fit. At the end there is no text after it. Anywhere else the line is styled right after
+        /// each letter, before it is drawn, so typed text doesn't need it.
+        private func setTypingStyleWhereItShows(_ view: UITextView, composing: Bool = false) {
+            let text = view.textStorage.string as NSString
+            let caret = view.selectedRange
+            let onEmptyLastLine = text.length == 0
+                || (caret.location == text.length && text.character(at: text.length - 1) == 0x0A)
+            guard onEmptyLastLine || (composing && typingStyleIsHidden(view)) else { return }
+
+            let body = MarkdownStyler.baseAttributes()
+            if let font = view.typingAttributes[.font] as? UIFont, let bodyFont = body[.font] as? UIFont,
+               let style = view.typingAttributes[.paragraphStyle] as? NSParagraphStyle,
+               let bodyStyle = body[.paragraphStyle] as? NSParagraphStyle,
+               abs(font.pointSize - bodyFont.pointSize) < 0.01,
+               font.fontDescriptor.symbolicTraits == bodyFont.fontDescriptor.symbolicTraits,
+               style.minimumLineHeight == bodyStyle.minimumLineHeight,
+               style.lineSpacing == bodyStyle.lineSpacing,
+               style.paragraphSpacingBefore == bodyStyle.paragraphSpacingBefore,
+               style.paragraphSpacing == bodyStyle.paragraphSpacing,
+               style.headIndent == bodyStyle.headIndent,
+               style.firstLineHeadIndent == bodyStyle.firstLineHeadIndent {
+                return
+            }
+            view.typingAttributes = body
         }
 
-        /// Whether two sets of typing attributes look the same to someone reading: size, weight and slant, color, and
-        /// the marks that stand out (highlight, strike, underline, link, spacing between letters).
-        private static func sameTypingStyle(
-            _ a: [NSAttributedString.Key: Any], _ b: [NSAttributedString.Key: Any], traits: UITraitCollection
-        ) -> Bool {
-            if let fa = a[.font] as? UIFont, let fb = b[.font] as? UIFont {
-                guard abs(fa.pointSize - fb.pointSize) < 0.01,
-                      fa.fontDescriptor.symbolicTraits == fb.fontDescriptor.symbolicTraits,
-                      fa.familyName == fb.familyName else { return false }
-            } else if (a[.font] == nil) != (b[.font] == nil) {
-                return false
-            }
-            func components(_ color: Any?) -> [CGFloat]? {
-                guard let color = color as? UIColor else { return nil }
-                var (red, green, blue, alpha): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
-                color.resolvedColor(with: traits).getRed(&red, green: &green, blue: &blue, alpha: &alpha)
-                return [red, green, blue, alpha]
-            }
-            for key in [NSAttributedString.Key.foregroundColor, .backgroundColor] {
-                switch (components(a[key]), components(b[key])) {
-                case (nil, nil): continue
-                case let (x?, y?): if zip(x, y).contains(where: { abs($0 - $1) > 0.01 }) { return false }
-                default: return false
-                }
-            }
-            for key in [NSAttributedString.Key.strikethroughStyle, .underlineStyle, .kern, .link] {
-                if (a[key] == nil) != (b[key] == nil) { return false }
-                if let x = a[key] as? NSNumber, let y = b[key] as? NSNumber, x != y { return false }
-            }
-            return true
+        /// Beside a photo, the text view would type in the photo line's own style, which is hidden.
+        private func typingStyleIsHidden(_ view: UITextView) -> Bool {
+            ((view.typingAttributes[.font] as? UIFont)?.pointSize ?? 1) < 1
+        }
+
+        /// Whether words are put together in the text before they are committed, as with a Japanese, Chinese or Korean
+        /// keyboard. They aren't styled until then.
+        private func composes(_ view: UITextView) -> Bool {
+            let language = view.textInputMode?.primaryLanguage ?? ""
+            return ["ja", "zh", "ko"].contains { language.hasPrefix($0) }
         }
 
         // MARK: Delegate
 
         func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
             guard parent.isEditable, !isApplyingEdit, textView.markedTextRange == nil else { return true }
-            setTypingStyle(for: textView, at: range.location)
 
             let replaced = range.location..<(range.location + range.length)
             // Pasted or dictated text can be Markdown, such as "- [ ] milk". Turn it into editor form as it goes in.
@@ -756,6 +787,7 @@ struct MarkdownEditor: UIViewRepresentable {
                 apply(TextEdit(range: replaced, replacement: replacement, selection: caret..<caret))
                 return false
             }
+            setTypingStyleWhereItShows(textView, composing: !text.isEmpty && composes(textView))
             return true
         }
 
@@ -784,7 +816,7 @@ struct MarkdownEditor: UIViewRepresentable {
             if parent.isFocusMode { centerCaret(textView) }
             // Moving with the arrow keys: the text view scrolls to the caret itself, but it can stop short when the
             // page it has laid out is not as tall as the page will be.
-            keepCaretInView(textView, below: 8)
+            keepCaretInView(textView, typed: false)
         }
 
         func textViewDidBeginEditing(_ textView: UITextView) {
@@ -810,6 +842,7 @@ struct MarkdownEditor: UIViewRepresentable {
                 parent.text = markdown
             }
             restyle()
+            if view.markedTextRange == nil { setTypingStyleWhereItShows(view) }
             updateSlashSuggestions(view)
             if parent.isFocusMode { centerCaret(view) }
         }
@@ -841,31 +874,50 @@ struct MarkdownEditor: UIViewRepresentable {
         }
 
         /// Scrolls just far enough that the caret is on screen. An edit made here, such as Return, takes the place of
-        /// the text view's own typing, so the text view doesn't scroll to it. Focus mode places the caret itself.
-        private func keepCaretInView(_ view: UITextView, below room: CGFloat = 40) {
-            guard view.isScrollEnabled, !parent.isFocusMode else { return }
-            // Next turn of the run loop, once the text view has laid out the new line and sized itself to it.
-            DispatchQueue.main.async { [weak view] in
-                guard let view, view.isScrollEnabled, let range = view.selectedTextRange else { return }
+        /// the text view's own typing, so the text view doesn't scroll to it. In focus mode, puts the line back in its
+        /// place instead.
+        ///
+        /// The text view also moves the page itself, after the edit: it starts a scroll of its own for each typed
+        /// letter, and it goes back to where the page was when its size catches up with the text. So this runs on the
+        /// next turn of the run loop, which stops such a scroll, and looks once more on the turn after that.
+        private func keepCaretInView(_ view: UITextView, typed: Bool = true, lastLook: Bool = false) {
+            guard view.isScrollEnabled else { return }
+            DispatchQueue.main.async { [weak self, weak view] in
+                guard let self, let view, view.isScrollEnabled else { return }
+                // The size of the page is up to date before anything is worked out from it.
+                view.layoutManager.ensureLayout(for: view.textContainer)
                 view.layoutIfNeeded()
-                let caret = view.caretRect(for: range.end)
-                guard caret.minY.isFinite, caret.maxY.isFinite else { return }
-                // The target is worked out here, not by the scroll view, which holds back from content its size
-                // doesn't include yet. The text view's size can lag a moment behind the new line.
-                let inset = view.adjustedContentInset
-                let visibleTop = view.contentOffset.y + inset.top
-                let visibleBottom = view.contentOffset.y + view.bounds.height - inset.bottom
-                var offset = view.contentOffset.y
-                if caret.minY - 12 < visibleTop {
-                    offset = caret.minY - 12 - inset.top
-                } else if caret.maxY + room > visibleBottom {
-                    // After typing, room for the space under the last line, as the text view leaves for a typed character.
-                    offset = caret.maxY + room - view.bounds.height + inset.bottom
+                if self.parent.isFocusMode {
+                    self.centerCaret(view)
+                } else {
+                    self.scrollToCaret(view, typed: typed)
                 }
-                offset = max(offset, -inset.top)
-                guard abs(offset - view.contentOffset.y) > 0.5 else { return }
-                view.setContentOffset(CGPoint(x: view.contentOffset.x, y: offset), animated: false)
+                if !lastLook { self.keepCaretInView(view, typed: typed, lastLook: true) }
             }
+        }
+
+        private func scrollToCaret(_ view: UITextView, typed: Bool) {
+            let room: CGFloat = typed ? 40 : 8
+            guard let range = view.selectedTextRange else { return }
+            let caret = view.caretRect(for: range.end)
+            guard caret.minY.isFinite, caret.maxY.isFinite else { return }
+            // The target is worked out here, not by the scroll view, which holds back from content its size
+            // doesn't include yet. The text view's size can lag a moment behind the new line.
+            let inset = view.adjustedContentInset
+            let visibleTop = view.contentOffset.y + inset.top
+            let visibleBottom = view.contentOffset.y + view.bounds.height - inset.bottom
+            var offset = view.contentOffset.y
+            if caret.minY - 12 < visibleTop {
+                offset = caret.minY - 12 - inset.top
+            } else if caret.maxY + room > visibleBottom {
+                // After typing, room for the space under the last line, as the text view leaves for a typed character.
+                offset = caret.maxY + room - view.bounds.height + inset.bottom
+            }
+            offset = max(offset, -inset.top)
+            // After typing it is set even if the page is already there, which stops a scroll the text view has started.
+            // When only the caret moved, a scroll may be the person's own finger, so it is left alone.
+            guard typed || abs(offset - view.contentOffset.y) > 0.5 else { return }
+            view.setContentOffset(CGPoint(x: view.contentOffset.x, y: offset), animated: false)
         }
 
         func apply(_ command: FormatCommand) {
@@ -1007,18 +1059,22 @@ struct MarkdownEditor: UIViewRepresentable {
         // MARK: Focus mode
 
         /// Space above and below the text so the line being written can sit near the middle. Follows the view's size.
-        /// Returns true if the insets changed.
+        /// Returns true if the space changed.
+        ///
+        /// The space is part of the page, not an inset around it. The text view keeps the caret clear of its insets, and
+        /// with insets this large it scrolled the line away from its place after every letter.
         @discardableResult
         private func updateFocusInsets(_ view: UITextView) -> Bool {
             guard view.isScrollEnabled else { return false }
             let height = view.bounds.height
-            let top: CGFloat = parent.isFocusMode ? height * 0.35 : 0
-            let bottom: CGFloat = parent.isFocusMode ? height * 0.45 : 0
-            guard abs(view.contentInset.top - top) > 0.5 || abs(view.contentInset.bottom - bottom) > 0.5 else { return false }
-            view.contentInset.top = top
-            view.contentInset.bottom = bottom
+            let top: CGFloat = Self.pageTop + (parent.isFocusMode ? height * 0.35 : 0)
+            let bottom: CGFloat = Self.pageBottom + (parent.isFocusMode ? height * 0.45 : 0)
+            let old = view.textContainerInset
+            guard abs(old.top - top) > 0.5 || abs(old.bottom - bottom) > 0.5 else { return false }
+            view.textContainerInset = UIEdgeInsets(top: top, left: old.left, bottom: bottom, right: old.right)
             if !parent.isFocusMode {
-                view.contentOffset.y = max(view.contentOffset.y, -view.adjustedContentInset.top)
+                // The text moved up by the space that went away. The page goes with it, so the same lines stay on screen.
+                view.contentOffset.y = max(view.contentOffset.y + top - old.top, -view.adjustedContentInset.top)
             }
             return true
         }

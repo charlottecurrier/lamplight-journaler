@@ -193,4 +193,86 @@ final class MarkdownEngineTests: XCTestCase {
         XCTAssertEqual(doc.lines[0].inlines.first?.range, 5..<9)
         XCTAssertEqual(doc.string(5..<9), "moon")
     }
+
+    // MARK: What to style again after an edit
+
+    /// Replaces part of a text, and returns the lines that would be styled again.
+    private func restyled(
+        _ text: String, replacing range: Range<Int>, with new: String, wasActive: Set<Int> = [], isActive: Set<Int> = []
+    ) -> [Int] {
+        var units = Array(text.utf16)
+        units.replaceSubrange(range, with: Array(new.utf16))
+        var span = EditedSpan()
+        let count = new.utf16.count
+        span.note(edited: range.lowerBound..<(range.lowerBound + count), change: count - range.count)
+        return MarkdownDocument(String(decoding: units, as: UTF16.self)).linesToRestyle(
+            since: MarkdownDocument(text), edited: span.range, wasActive: wasActive, isActive: isActive
+        )
+    }
+
+    func testTypingALetterRestylesOnlyItsLine() {
+        XCTAssertEqual(restyled("one\ntwo\nthree\nfour", replacing: 6..<6, with: "x"), [1])
+    }
+
+    func testReturnAndJoiningLinesRestyleOnlyTheLinesTheyTouch() {
+        XCTAssertEqual(restyled("one\ntwo\nthree\nfour", replacing: 6..<6, with: "\n"), [1, 2])
+        XCTAssertEqual(restyled("one\ntwo\nthree\nfour", replacing: 7..<8, with: ""), [1])
+        // Blank lines all look alike. The one that was added is the one styled.
+        XCTAssertEqual(restyled("a\n\n\n\n\nb", replacing: 3..<3, with: "\n"), [2, 3])
+    }
+
+    func testAFenceRestylesEveryLineItTurnsToCode() {
+        XCTAssertEqual(restyled("one\n``\ntwo\nthree", replacing: 6..<6, with: "`"), [1, 2, 3])
+        XCTAssertEqual(restyled("one\n```\ntwo\nthree", replacing: 6..<7, with: ""), [1, 2, 3])
+    }
+
+    func testMovingTheCaretRestylesTheLinesItLeavesAndEnters() {
+        let document = MarkdownDocument("one\ntwo\nthree")
+        XCTAssertEqual(document.linesToRestyle(since: document, edited: nil, wasActive: [0], isActive: [2]), [0, 2])
+        XCTAssertEqual(document.linesToRestyle(since: document, edited: nil, wasActive: [1], isActive: [1]), [])
+        // The caret stays on a line that moved down.
+        XCTAssertEqual(restyled("one\ntwo\nthree", replacing: 0..<0, with: "\n", wasActive: [2], isActive: [3]), [0, 1])
+    }
+
+    /// Runs of random edits: every character that changed, and every line whose kind changed, is always covered.
+    func testRestyledLinesCoverEveryRandomEdit() {
+        struct Generator: RandomNumberGenerator {
+            var state: UInt64
+            mutating func next() -> UInt64 {
+                state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+                return state ^ (state >> 29)
+            }
+        }
+        var random = Generator(state: 7)
+        let pieces = ["a", "\n", "\n\n", "```", "# ", "b\nc", "", "• ", "**", "> d\n"]
+        for _ in 0..<3000 {
+            // Each character carries a mark: true if it was in the text when it was last styled.
+            var units = Array((0..<8).map { _ in pieces.randomElement(using: &random)! }.joined().utf16)
+            var kept = units.map { _ in true }
+            let old = MarkdownDocument(String(decoding: units, as: UTF16.self))
+            var oldLineOf: [Int?] = units.indices.map { old.lineIndex(containing: $0) }
+            var span = EditedSpan()
+            for _ in 0..<Int.random(in: 1...3, using: &random) {
+                let start = Int.random(in: 0...units.count, using: &random)
+                let end = min(units.count, start + Int.random(in: 0...4, using: &random))
+                let new = Array(pieces.randomElement(using: &random)!.utf16)
+                units.replaceSubrange(start..<end, with: new)
+                kept.replaceSubrange(start..<end, with: new.map { _ in false })
+                oldLineOf.replaceSubrange(start..<end, with: new.map { _ in nil })
+                span.note(edited: start..<(start + new.count), change: new.count - (end - start))
+            }
+            let document = MarkdownDocument(String(decoding: units, as: UTF16.self))
+            let lines = Set(document.linesToRestyle(since: old, edited: span.range, wasActive: [], isActive: []))
+            for (index, line) in document.lines.enumerated() where !lines.contains(index) {
+                let whole = line.range.lowerBound..<min(line.range.upperBound + 1, units.count)
+                XCTAssertTrue(kept[whole].allSatisfy { $0 }, "A new character on line \(index) kept no style.")
+                let from = Set(oldLineOf[whole].compactMap { $0 })
+                XCTAssertLessThanOrEqual(from.count, 1, "Line \(index) was joined from several and not styled.")
+                if let oldIndex = from.first {
+                    XCTAssertEqual(old.lines[oldIndex].kind, line.kind)
+                    XCTAssertEqual(old.lines[oldIndex].range.count, line.range.count)
+                }
+            }
+        }
+    }
 }
