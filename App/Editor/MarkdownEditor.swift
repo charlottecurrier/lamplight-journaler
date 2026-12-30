@@ -422,7 +422,10 @@ struct MarkdownEditor: UIViewRepresentable {
             view.onAppearanceChange = { [weak self] in self?.restyle(force: true) }
             view.onLayout = { [weak self, weak view] in
                 guard let self, let view else { return }
-                if self.updateFocusInsets(view), self.parent.isFocusMode { self.centerCaret(view) }
+                if self.updateFocusInsets(view), self.parent.isFocusMode {
+                    self.centerCaret(view)
+                    self.keepCaretInView(view, typed: false)
+                }
                 self.noteWidth(view.bounds.width - view.textContainerInset.left - view.textContainerInset.right, restyleNow: false)
             }
             if let layout = view.layoutManager as? RuleLayoutManager {
@@ -492,7 +495,11 @@ struct MarkdownEditor: UIViewRepresentable {
             if parent.isFocusMode != lastFocusMode {
                 lastFocusMode = parent.isFocusMode
                 updateFocusInsets(view)
-                if parent.isFocusMode { centerCaret(view) }
+                if parent.isFocusMode {
+                    centerCaret(view)
+                    // Once more when the page's size includes the new space.
+                    keepCaretInView(view, typed: false)
+                }
             }
 
             if parent.wantsFocus, parent.isEditable, !didFocus {
@@ -719,20 +726,20 @@ struct MarkdownEditor: UIViewRepresentable {
             )
         }
 
-        /// Gives what is typed next the body's style where the text view's own choice would show: beside a photo, whose
-        /// own line is hidden text, and on an empty page or an empty last line. Those have no characters to style, so
+        /// Gives what is typed next the body's style where the text view's own choice would show: on an empty page or
+        /// an empty last line, and for words composed beside a photo, whose own line is hidden text. Empty lines have no characters to style, so
         /// their height comes from the typing style, and after Return that is still the style of the line above: as
         /// tall as a photo, or as large as a heading.
         ///
         /// Only there, and only when it differs. Setting a text view's typing style makes it lose the size of the text
         /// after the caret for a moment, and it moves the page up to fit. At the end there is no text after it. Anywhere else the line is styled right after
         /// each letter, before it is drawn, so typed text doesn't need it.
-        private func setTypingStyleWhereItShows(_ view: UITextView, besidePhoto: Bool = false) {
+        private func setTypingStyleWhereItShows(_ view: UITextView, composing: Bool = false) {
             let text = view.textStorage.string as NSString
             let caret = view.selectedRange
             let onEmptyLastLine = text.length == 0
                 || (caret.location == text.length && text.character(at: text.length - 1) == 0x0A)
-            guard onEmptyLastLine || (besidePhoto && isBesidePhoto(caret.location, in: view)) else { return }
+            guard onEmptyLastLine || (composing && typingStyleIsHidden(view)) else { return }
 
             let body = MarkdownStyler.baseAttributes()
             if let font = view.typingAttributes[.font] as? UIFont, let bodyFont = body[.font] as? UIFont,
@@ -751,20 +758,22 @@ struct MarkdownEditor: UIViewRepresentable {
             view.typingAttributes = body
         }
 
-        /// Whether the character before or after the caret is part of a photo's hidden line.
-        private func isBesidePhoto(_ caret: Int, in view: UITextView) -> Bool {
-            [caret - 1, caret].contains { index in
-                index >= 0 && index < view.textStorage.length
-                    && view.textStorage.attribute(.mediaFile, at: index, effectiveRange: nil) != nil
-            }
+        /// Beside a photo, the text view would type in the photo line's own style, which is hidden.
+        private func typingStyleIsHidden(_ view: UITextView) -> Bool {
+            ((view.typingAttributes[.font] as? UIFont)?.pointSize ?? 1) < 1
+        }
+
+        /// Whether words are put together in the text before they are committed, as with a Japanese, Chinese or Korean
+        /// keyboard. They aren't styled until then.
+        private func composes(_ view: UITextView) -> Bool {
+            let language = view.textInputMode?.primaryLanguage ?? ""
+            return ["ja", "zh", "ko"].contains { language.hasPrefix($0) }
         }
 
         // MARK: Delegate
 
         func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
             guard parent.isEditable, !isApplyingEdit, textView.markedTextRange == nil else { return true }
-            // A line break is styled right after. Words being composed beside a photo aren't, and would be hidden.
-            setTypingStyleWhereItShows(textView, besidePhoto: text != "\n")
 
             let replaced = range.location..<(range.location + range.length)
             // Pasted or dictated text can be Markdown, such as "- [ ] milk". Turn it into editor form as it goes in.
@@ -778,6 +787,7 @@ struct MarkdownEditor: UIViewRepresentable {
                 apply(TextEdit(range: replaced, replacement: replacement, selection: caret..<caret))
                 return false
             }
+            setTypingStyleWhereItShows(textView, composing: !text.isEmpty && composes(textView))
             return true
         }
 

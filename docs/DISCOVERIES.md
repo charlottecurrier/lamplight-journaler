@@ -213,10 +213,11 @@ These are in the `CLAUDE.md` rules. Here is why:
 - The text view's caret rectangle includes the space before and after a paragraph, so the caret hung above headings and
   section titles. `MarkdownUITextView.caretRect` trims it.
 - Setting `UITextView.typingAttributes` makes the text view lose the size of the text after the caret. Its content size
-  shrinks, the page is moved up to fit, and it comes back in steps as the text is laid out again. With text below the caret
-  that is a jump of thousands of points. It is now set only on an empty line
-  at the end and beside a photo, whose line is hidden text. Everywhere else the line is styled right after each letter. Text being
-  composed with an input method isn't styled until it is committed, so it can show in a marker's dimmed color until then.
+  shrinks, the page is moved up to fit, and it comes back in steps as the text is laid out again. With text below the
+  caret that is a jump of thousands of points. It is now set only on an empty line at the end, and beside a photo when the
+  keyboard is Japanese, Chinese or Korean. Everywhere else the line is styled right after each letter. Text being composed
+  isn't styled until it is committed, so it can show in the style of the text before it until then. Composing is untested:
+  the simulator tests can't use those keyboards.
 - **The cursor jumping up while typing** (December 2026). Every letter styled all of the text again, which threw away the
   layout of the whole page. With `allowsNonContiguousLayout` on, the text view then guessed at the height of everything
   above the caret. `EditorCaretTests` reads the caret and the page right after each letter: on a long page they moved up

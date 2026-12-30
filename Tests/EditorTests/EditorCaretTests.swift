@@ -303,4 +303,36 @@ final class EditorCaretTests: EditorTestCase {
             XCTAssertLessThan(empty.height, typed.height + 12, "After a \(name) the caret on the empty line is too tall.")
         }
     }
+
+    /// A photo part way down a long page: Return, a letter and Backspace beside it leave the page where it is.
+    func testTypingBesideAPhotoInTheMiddleDoesNotJump() throws {
+        let photo = PhotoRef(fileName: "A.jpg", width: 1200, height: 300)
+        let long = Self.sectionedMarkdown() + "Look here.\n![](photos/A.jpg)\n\n" + Self.sectionedMarkdown()
+        let view = try editorTextView(markdown: long, photos: [photo])
+        XCTAssertTrue(view.becomeFirstResponder(), "The text view wouldn't take focus.")
+        placeCaret(after: "![](photos/A.jpg)", in: view)
+        for (name, edit) in [
+            ("Return", { view.insertText("\n") }), ("a letter", { view.insertText("a") }),
+            ("Backspace", { view.deleteBackward() }),
+        ] as [(String, () -> Void)] {
+            let before = view.contentOffset.y
+            edit()
+            var furthest = abs(view.contentOffset.y - before)
+            for _ in 0..<5 {
+                settle(0.02)
+                furthest = max(furthest, abs(view.contentOffset.y - before))
+            }
+            // A line may scroll into view, and the photo's own line may.
+            XCTAssertLessThan(furthest, 300, "The page moved \(furthest) points after \(name) beside a photo.")
+        }
+    }
+
+    /// Turning on focus mode on the last line brings that line to its place.
+    func testFocusModeAtTheEndOfAPagePutsTheLineInItsPlace() throws {
+        let view = try editorTextView(markdown: Self.sectionedMarkdown() + "The end.", focusMode: true, wantsFocus: true)
+        settle(0.5)
+        XCTAssertTrue(view.isFirstResponder, "The text view didn't take focus.")
+        let caret = view.caretRect(for: view.endOfDocument).midY - view.contentOffset.y
+        XCTAssertEqual(caret, view.bounds.height * 0.4, accuracy: 30, "The last line isn't in its place in focus mode.")
+    }
 }
