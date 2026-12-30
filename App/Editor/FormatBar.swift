@@ -73,6 +73,7 @@ final class FormatBar: UIInputView {
             symbolButton("list.bullet", "Bulleted list", .bullet),
             symbolButton("list.number", "Numbered list", .numbered),
             symbolButton("checklist", "Checklist", .checklist),
+            ratingButton(),
             symbolButton("text.quote", "Quote", .quote),
             divider(),
             symbolButton("link", "Link", .link),
@@ -127,6 +128,22 @@ final class FormatBar: UIInputView {
         })
         button.showsMenuAsPrimaryAction = true
         button.accessibilityLabel = "Heading"
+        return button
+    }
+
+    /// Empty stars, out of a number chosen here. On a line that has stars already, it changes how many there are.
+    private func ratingButton() -> UIButton {
+        var configuration = UIButton.Configuration.plain()
+        configuration.image = UIImage(systemName: "star")
+        configuration.preferredSymbolConfigurationForImage = Self.symbolConfiguration
+        configuration.baseForegroundColor = Palette.ink.uiColor
+        configuration.contentInsets = NSDirectionalEdgeInsets(top: 13, leading: 13, bottom: 13, trailing: 13)
+        let button = UIButton(configuration: configuration)
+        button.menu = UIMenu(title: "Rating", children: StarRating.totals.map { total in
+            UIAction(title: "Out of \(total)") { [weak self] _ in self?.onCommand(.rating(total: total)) }
+        })
+        button.showsMenuAsPrimaryAction = true
+        button.accessibilityLabel = "Rating"
         return button
     }
 

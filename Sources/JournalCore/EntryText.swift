@@ -15,7 +15,9 @@ extension Entry {
     }
 
     var wordCount: Int {
-        MediaLine.stripped(body).split(whereSeparator: { $0.isWhitespace || $0.isNewline }).count
+        MediaLine.stripped(body).split(whereSeparator: { $0.isWhitespace || $0.isNewline })
+            .filter { !StarRating.isOnlyStars($0) }
+            .count
     }
 
     /// Case- and accent-insensitive match on the text and location name.
@@ -34,13 +36,15 @@ enum EntryText {
         let lines = body
             .split(whereSeparator: { $0.isNewline })
             .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty && !isSection($0) && !isPicture($0) }
+            .filter { !$0.isEmpty && !isSection($0) && !isPicture($0) && !(answersFirst && isUnrated($0)) }
         guard !lines.isEmpty else { return EntrySummary(title: "", preview: "") }
 
         func isHeading(_ line: String) -> Bool { line.hasPrefix("#") }
 
-        var titleIndex = 0
-        if answersFirst, let firstAnswer = lines.firstIndex(where: { !isHeading($0) }) {
+        // Words make a better title than stars, so a rating is the title only if there is nothing else.
+        var titleIndex = lines.firstIndex { !StarRating.isOnlyStars($0) } ?? 0
+        if answersFirst, let firstAnswer = lines.firstIndex(where: { !isHeading($0) && !hasRating($0) })
+            ?? lines.firstIndex(where: { !isHeading($0) }) {
             titleIndex = firstAnswer
         }
 
@@ -69,6 +73,19 @@ enum EntryText {
         guard line.hasPrefix("![") else { return false }
         let doc = MarkdownDocument(line)
         return doc.lines.count == 1 && doc.lines[0].kind == .media
+    }
+
+    /// A line with stars nobody filled in, which says nothing about the entry.
+    private static func isUnrated(_ line: String) -> Bool {
+        guard line.contains("\u{2606}") else { return false }
+        let doc = MarkdownDocument(line)
+        return doc.lines.count == 1 && StarRating.isUnrated(doc, doc.lines[0])
+    }
+
+    private static func hasRating(_ line: String) -> Bool {
+        guard line.contains("\u{2605}") || line.contains("\u{2606}") else { return false }
+        let doc = MarkdownDocument(line)
+        return doc.lines.count == 1 && !StarRating.runs(in: doc, line: doc.lines[0]).isEmpty
     }
 
     /// Removes heading marks, bullets and quote marks from the start of a line.

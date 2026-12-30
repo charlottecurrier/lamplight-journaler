@@ -283,6 +283,15 @@ enum MarkdownStyler {
             storage.addAttributes(attributes, range: nsRange(inline.range))
         }
 
+        // Stars are larger than the text, with room between them, so a finger can find one. Filled and empty ones
+        // differ in shape and brightness, not only in color. They look the same whether or not the cursor is here.
+        for rating in StarRating.runs(in: document, line: line) {
+            let stars = nsRange(rating.range)
+            storage.addAttributes([.font: serif(.title3, scale: 1.3), .kern: 5, .foregroundColor: tertiary], range: stars)
+            let filled = NSRange(location: stars.location, length: rating.filled)
+            storage.addAttribute(.foregroundColor, value: accent, range: filled)
+        }
+
         // Markdown symbols: hidden when finished, dimmed while the cursor is on the line.
         var symbols = line.inlineMarkers
         if line.markerHidesWhenInactive, let marker = line.marker { symbols.append(marker) }

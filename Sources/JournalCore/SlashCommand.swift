@@ -16,6 +16,7 @@ struct SlashContext {
 enum SlashCommand: String, CaseIterable {
     case h1, h2, h3, h4, h5, h6
     case todo, list, num, quote, line, section, code
+    case rating
     case time, date, today, tomorrow, yesterday, now
     case todayFull = "today-full"
     case tomorrowFull = "tomorrow-full"
@@ -37,6 +38,7 @@ enum SlashCommand: String, CaseIterable {
         case .line: return "Divider"
         case .section: return "Section"
         case .code: return "Code block"
+        case .rating: return "Rating"
         case .time: return "Time"
         case .date, .today: return "Today's date"
         case .tomorrow: return "Tomorrow's date"
@@ -127,6 +129,7 @@ enum SlashCommand: String, CaseIterable {
         case .line: return block("---\n")
         case .section: return block("---  ---", caretOffset: 4)
         case .code: return block("```\n\n```", caretOffset: 4)
+        case .rating: return insert(StarRating.text(total: StarRating.usualTotal))
         case .time: return insert(format(context, offsetDays: 0, date: .omitted, time: .shortened))
         case .date, .today: return insert(format(context, offsetDays: 0, date: .numeric, time: .omitted))
         case .tomorrow: return insert(format(context, offsetDays: 1, date: .numeric, time: .omitted))

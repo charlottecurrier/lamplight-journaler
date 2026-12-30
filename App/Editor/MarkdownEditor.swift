@@ -929,7 +929,7 @@ struct MarkdownEditor: UIViewRepresentable {
             apply(edit)
         }
 
-        // MARK: Checklist taps
+        // MARK: Checklist and rating taps
 
         func gestureRecognizer(
             _ gestureRecognizer: UIGestureRecognizer,
@@ -941,7 +941,7 @@ struct MarkdownEditor: UIViewRepresentable {
         @objc private func handleTap(_ recognizer: UITapGestureRecognizer) {
             guard recognizer.state == .ended, let view = textView else { return }
             let location = recognizer.location(in: view)
-            if tickCheckbox(at: location, in: view) { return }
+            if tapMark(at: location, in: view) { return }
 
             // A tap on a photo in the text opens it, whether writing or reading.
             if let photo = photo(at: location, in: view) {
@@ -984,15 +984,18 @@ struct MarkdownEditor: UIViewRepresentable {
             return layout.characterIndexForGlyph(at: glyph)
         }
 
-        /// Ticks or unticks the checklist box at a point. Returns false if there is no box there.
-        private func tickCheckbox(at location: CGPoint, in view: UITextView) -> Bool {
+        /// Ticks or unticks the checklist box at a point, or fills a rating up to the star there. Returns false if
+        /// there is neither. Not private, so the editor's tests can tap without a finger.
+        func tapMark(at location: CGPoint, in view: UITextView) -> Bool {
             guard let character = character(at: location, in: view) else { return false }
             let selection = view.selectedRange
-            guard let edit = MarkdownEditing.toggleCheckbox(
-                in: view.text, near: character, keeping: selection.location..<(selection.location + selection.length)
-            ) else { return false }
+            let kept = selection.location..<(selection.location + selection.length)
+            guard let edit = MarkdownEditing.toggleCheckbox(in: view.text, near: character, keeping: kept)
+                ?? StarRating.tapped(in: view.text, at: character, keeping: kept)
+            else { return false }
 
-            // A checklist can be ticked even while reading. Replace just the symbol, and leave the caret alone.
+            // Both work even while reading. Replace just the symbols, and leave the caret alone: the text stays the
+            // same length.
             isApplyingEdit = true
             view.textStorage.replaceCharacters(
                 in: NSRange(location: edit.range.lowerBound, length: edit.range.count), with: edit.replacement

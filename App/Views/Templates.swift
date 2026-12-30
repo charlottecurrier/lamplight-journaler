@@ -213,7 +213,7 @@ private struct TemplatePage: View {
             TextField("Template name", text: $name)
                 .font(Theme.serif(.title2, weight: .bold))
                 .foregroundStyle(Theme.ink)
-            Text("New entries start with a copy of this page. Headings, bullets, checklists and quotes all work.")
+            Text("New entries start with a copy of this page. Headings, bullets, checklists, star ratings and quotes all work.")
                 .font(Theme.serif(.footnote))
                 .foregroundStyle(Theme.inkSecondary)
 

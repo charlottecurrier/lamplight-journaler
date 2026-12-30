@@ -18,11 +18,13 @@ enum TemplateText {
             }
             return doc.units.count
         }
-        let next = heading + 1
+        // Stars right under the heading are tapped, not typed on, so the caret goes after them.
+        var next = heading + 1
+        while next < doc.lines.count, !StarRating.runs(in: doc, line: doc.lines[next]).isEmpty { next += 1 }
         if next < doc.lines.count, doc.lines[next].kind == .blank {
             return doc.lines[next].range.lowerBound
         }
-        return doc.lines[heading].range.upperBound
+        return doc.lines[next - 1].range.upperBound
     }
 
     /// Adds a template's text to an entry that already has some. A blank line is kept between them.
@@ -48,13 +50,17 @@ enum TemplateText {
     /// Removes template headings nobody wrote under, when an entry is finished.
     ///
     /// A heading goes only if its text is one of the template's headings and everything under it, up to the next
-    /// heading of the same or a higher level, is blank or more template headings. Anything the person wrote stays
-    /// exactly as written. Returns `body` unchanged when there is nothing to remove.
+    /// heading of the same or a higher level, is blank, more template headings, or template stars nobody
+    /// filled in. Anything the person wrote stays exactly as written. Returns `body` unchanged when there is nothing to remove.
     static func removingEmptyHeadings(from body: String, template templateBody: String) -> String {
         let template = MarkdownDocument(templateBody)
         var known = Set<String>()
         var knownSections = Set<String>()
+        var knownRatings = Set<String>()
         for line in template.lines {
+            if StarRating.isUnrated(template, line) {
+                knownRatings.insert(template.string(line.range).trimmingCharacters(in: .whitespacesAndNewlines))
+            }
             if case .heading(let level) = line.kind {
                 known.insert(headingKey(level, template.string(line.content)))
             } else if line.kind == .section {
@@ -66,6 +72,12 @@ enum TemplateText {
         let doc = MarkdownDocument(body)
         func isBlank(_ line: MDLine) -> Bool {
             doc.units[line.range].allSatisfy { $0 == 0x20 || $0 == 0x09 || $0 == 0x0D }
+        }
+        /// Blank, or stars from the template that nobody filled in.
+        func isUnanswered(_ line: MDLine) -> Bool {
+            if isBlank(line) { return true }
+            guard !knownRatings.isEmpty, StarRating.isUnrated(doc, line) else { return false }
+            return knownRatings.contains(doc.string(line.range).trimmingCharacters(in: .whitespacesAndNewlines))
         }
         func isTemplateHeading(_ line: MDLine) -> Bool {
             guard case .heading(let level) = line.kind else { return false }
@@ -84,7 +96,7 @@ enum TemplateText {
                 if case .heading(let nextLevel) = next.kind {
                     if nextLevel <= level { break }
                     if !isTemplateHeading(next) { empty = false; break }
-                } else if !isBlank(next) {
+                } else if !isUnanswered(next) {
                     empty = false
                     break
                 }
@@ -99,7 +111,7 @@ enum TemplateText {
             guard knownSections.contains(title) else { continue }
             var end = index + 1
             while end < doc.lines.count, doc.lines[end].kind != .section { end += 1 }
-            let hasContent = ((index + 1)..<end).contains { !removed.contains($0) && !isBlank(doc.lines[$0]) }
+            let hasContent = ((index + 1)..<end).contains { !removed.contains($0) && !isUnanswered(doc.lines[$0]) }
             if !hasContent { removed.formUnion(index..<end) }
         }
         guard !removed.isEmpty else { return body }
