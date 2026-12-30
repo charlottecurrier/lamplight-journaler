@@ -111,26 +111,6 @@ enum MarkdownStyler {
         [.font: bodyFont(), .foregroundColor: ink, .paragraphStyle: paragraph()]
     }
 
-    /// What newly typed text should look like at the caret.
-    static func typingAttributes(document: MarkdownDocument, caret: Int) -> [NSAttributedString.Key: Any] {
-        var attributes = baseAttributes()
-        guard !document.lines.isEmpty else { return attributes }
-        let line = document.lines[document.lineIndex(containing: min(caret, document.units.count))]
-        switch line.kind {
-        case .heading(let level):
-            attributes[.font] = headingFont(level: level)
-        case .section:
-            attributes[.font] = serif(.subheadline, weight: .semibold)
-            attributes[.foregroundColor] = accent
-            attributes[.kern] = 1.0
-        case .code, .fence:
-            attributes[.font] = codeFont(relativeTo: bodyFont())
-        default:
-            break
-        }
-        return attributes
-    }
-
     // MARK: Applying
 
     /// Styles all of the text. `selection` is the caret or selection while editing, or nil when reading,
@@ -150,8 +130,9 @@ enum MarkdownStyler {
         storage.endEditing()
     }
 
-    /// Styles again only the lines given, for when the caret moved and nothing else changed. Every other line keeps the
-    /// style it has, so the text view doesn't throw away and redo the layout of the whole page for a key press.
+    /// Styles again only the lines given: the ones that were typed in, and the ones the caret left or came to. Every
+    /// other line keeps the style it has, so the text view doesn't throw away and redo the layout of the whole page for
+    /// a key press.
     /// `active` is every line the caret touches now.
     static func restyle(
         lines indices: [Int], in storage: NSTextStorage, document: MarkdownDocument, active: Set<Int>,
@@ -165,7 +146,10 @@ enum MarkdownStyler {
         for index in lines {
             let line = document.lines[index]
             // The same two steps as `apply`, for this one line.
-            storage.setAttributes(baseAttributes(), range: nsRange(line.range))
+            // The line break is included: a new one takes its style from the text around it, and on an empty line it
+            // is what sets the height.
+            let end = min(line.range.upperBound + 1, storage.length)
+            storage.setAttributes(baseAttributes(), range: nsRange(line.range.lowerBound..<end))
             style(line, active: active.contains(index), document: document, storage: storage, media: media)
         }
         storage.endEditing()
