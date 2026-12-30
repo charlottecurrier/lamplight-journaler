@@ -281,4 +281,26 @@ final class EditorCaretTests: EditorTestCase {
         settle()
         XCTAssertEqual(view.caretRect(for: view.endOfDocument).minY, empty.minY, accuracy: 3, "The caret moved when a letter was typed after a photo.")
     }
+
+    /// The empty line at the end takes its size from what is typed next, which was the style of the line above.
+    func testTheEmptyLineAfterAnyKindOfLineIsAsTallAsText() throws {
+        for (name, start) in [
+            ("heading", "Before.\n# A title"), ("section", "Before.\n--- Evening ---"), ("quote", "Before.\n> said"),
+            ("bold", "Before.\n**loud**"), ("code", "Before.\n```\nx\n```"),
+        ] {
+            let view = try editorTextView(markdown: start)
+            XCTAssertTrue(view.becomeFirstResponder(), "The text view wouldn't take focus.")
+            view.selectedRange = NSRange(location: (view.text as NSString).length, length: 0)
+            settle(0.1)
+            type("\n\n", into: view)
+            settle()
+            let empty = view.caretRect(for: view.endOfDocument)
+            type("a", into: view)
+            settle()
+            let typed = view.caretRect(for: view.endOfDocument)
+            XCTAssertEqual(typed.minY, empty.minY, accuracy: 3, "After a \(name) the caret moved when a letter was typed.")
+            XCTAssertEqual(typed.minX, empty.minX, accuracy: 20, "After a \(name) the line was indented until a letter was typed.")
+            XCTAssertLessThan(empty.height, typed.height + 12, "After a \(name) the caret on the empty line is too tall.")
+        }
+    }
 }

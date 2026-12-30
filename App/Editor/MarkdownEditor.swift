@@ -714,25 +714,45 @@ struct MarkdownEditor: UIViewRepresentable {
             )
         }
 
-        /// Gives what is typed next the body's style where the text view's own choice would be wrong to look at: on an
-        /// empty page, which has no text to take a style from, and beside a photo, whose own line is hidden text as
-        /// tall as the photo. A line break typed there would leave a new line that tall.
+        /// Gives what is typed next the body's style where the text view's own choice would show: beside a photo, whose
+        /// own line is hidden text, and on an empty page or an empty last line. Those have no characters to style, so
+        /// their height comes from the typing style, and after Return that is still the style of the line above: as
+        /// tall as a photo, or as large as a heading.
         ///
-        /// Only there. Setting a text view's typing style makes it scroll to somewhere it isn't going and back, which
-        /// threw the page off by several rows. Anywhere else the line is styled right after each letter, before it is
-        /// drawn, so typed text doesn't need it.
-        private func setTypingStyleIfHidden(_ view: UITextView) {
-            let size = (view.typingAttributes[.font] as? UIFont)?.pointSize ?? 0
-            let height = (view.typingAttributes[.paragraphStyle] as? NSParagraphStyle)?.minimumLineHeight ?? 0
-            guard view.textStorage.length == 0 || size < 1 || height > 0 else { return }
-            view.typingAttributes = MarkdownStyler.baseAttributes()
+        /// Only there, and only when it differs. Setting a text view's typing style makes it scroll to somewhere it
+        /// isn't going and back, which threw the page off by several rows. Anywhere else the line is styled right after
+        /// each letter, before it is drawn, so typed text doesn't need it.
+        private func setTypingStyleWhereItShows(_ view: UITextView) {
+            let text = view.textStorage.string as NSString
+            let caret = view.selectedRange
+            let onEmptyLastLine = text.length == 0
+                || (caret.location == text.length && text.character(at: text.length - 1) == 0x0A)
+            let font = view.typingAttributes[.font] as? UIFont
+            let hidden = (font?.pointSize ?? 0) < 1
+            guard hidden || onEmptyLastLine else { return }
+
+            let body = MarkdownStyler.baseAttributes()
+            if let font, let bodyFont = body[.font] as? UIFont,
+               let style = view.typingAttributes[.paragraphStyle] as? NSParagraphStyle,
+               let bodyStyle = body[.paragraphStyle] as? NSParagraphStyle,
+               abs(font.pointSize - bodyFont.pointSize) < 0.01,
+               font.fontDescriptor.symbolicTraits == bodyFont.fontDescriptor.symbolicTraits,
+               style.minimumLineHeight == bodyStyle.minimumLineHeight,
+               style.lineSpacing == bodyStyle.lineSpacing,
+               style.paragraphSpacingBefore == bodyStyle.paragraphSpacingBefore,
+               style.paragraphSpacing == bodyStyle.paragraphSpacing,
+               style.headIndent == bodyStyle.headIndent,
+               style.firstLineHeadIndent == bodyStyle.firstLineHeadIndent {
+                return
+            }
+            view.typingAttributes = body
         }
 
         // MARK: Delegate
 
         func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
             guard parent.isEditable, !isApplyingEdit, textView.markedTextRange == nil else { return true }
-            setTypingStyleIfHidden(textView)
+            setTypingStyleWhereItShows(textView)
 
             let replaced = range.location..<(range.location + range.length)
             // Pasted or dictated text can be Markdown, such as "- [ ] milk". Turn it into editor form as it goes in.
@@ -800,8 +820,7 @@ struct MarkdownEditor: UIViewRepresentable {
                 parent.text = markdown
             }
             restyle()
-            // The empty line after a photo has no characters to style, so its height comes from the typing style.
-            setTypingStyleIfHidden(view)
+            if view.markedTextRange == nil { setTypingStyleWhereItShows(view) }
             updateSlashSuggestions(view)
             if parent.isFocusMode { centerCaret(view) }
         }

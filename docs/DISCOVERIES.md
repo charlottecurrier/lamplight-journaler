@@ -212,8 +212,8 @@ These are in the `CLAUDE.md` rules. Here is why:
 - Edits made through `Coordinator.apply` skip UIKit's own scroll to the caret, so `keepCaretInView` does it.
 - The text view's caret rectangle includes the space before and after a paragraph, so the caret hung above headings and
   section titles. `MarkdownUITextView.caretRect` trims it.
-- Setting `UITextView.typingAttributes` scrolls the page away and back a moment later. It is now set only on an empty page
-  and beside a photo, whose line is hidden text. Everywhere else the line is styled right after each letter. Text being
+- Setting `UITextView.typingAttributes` scrolls the page away and back a moment later. It is now set only on an empty line
+  at the end and beside a photo, whose line is hidden text. Everywhere else the line is styled right after each letter. Text being
   composed with an input method isn't styled until it is committed, so it can show in a marker's dimmed color until then.
 - **The cursor jumping up while typing** (December 2026). Every letter styled all of the text again, which threw away the
   layout of the whole page. With `allowsNonContiguousLayout` on, the text view then guessed at the height of everything
@@ -225,8 +225,8 @@ These are in the `CLAUDE.md` rules. Here is why:
   it starts a slow scroll for each typed letter (in focus mode that pulled the line 21 points off its place), and
   `_updateContentSize` puts the page back where it was when the page's size catches up, undoing a scroll made just
   before. So `keepCaretInView` finishes the layout first, sets the offset on the next turn, and looks again on the one after.
-- The empty line after a photo is as tall as the photo until the typing style is reset, because an empty last line takes
-  its height from the typing style, and that keeps the photo line's height after Return.
+- An empty last line is as tall as the line above it (a photo, a heading) until the typing style is reset, because it takes
+  its height from the typing style, and that keeps the old line's style after Return.
 - `scrollRectToVisible` is clamped by a content size that lags, so the offset is worked out by hand.
 
 ## iCloud and files
