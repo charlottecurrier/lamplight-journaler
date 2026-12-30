@@ -89,4 +89,140 @@ final class EditorCaretTests: EditorTestCase {
         XCTAssertEqual(view.text, "")
         XCTAssertGreaterThanOrEqual(view.caretRect(for: view.endOfDocument).height, line - 1, "The caret shrank when the page was emptied.")
     }
+
+    // MARK: The caret stays put while typing
+
+    /// Where the caret and the page were at one moment.
+    private struct Moment {
+        let caret: CGFloat
+        let offset: CGFloat
+    }
+
+    private func moment(_ view: UITextView) -> Moment {
+        let end = view.selectedTextRange?.end ?? view.endOfDocument
+        return Moment(caret: view.caretRect(for: end).minY, offset: view.contentOffset.y)
+    }
+
+    /// Types text a character at a time and looks at the caret and the page at once and again as they settle.
+    /// Typing forward never moves the caret up, never moves it down more than a line, and never scrolls the page back.
+    /// Returns a line of text for each character that broke that.
+    private func jumps(typing text: String, into view: UITextView, before each: ((Int) -> Void)? = nil) -> [String] {
+        let line = MarkdownStyler.bodyFont().lineHeight * 1.8
+        var found: [String] = []
+        for (number, character) in text.enumerated() {
+            let before = moment(view)
+            each?(number)
+            view.insertText(String(character))
+            var moments = [moment(view)]
+            for _ in 0..<3 {
+                settle(0.01)
+                moments.append(moment(view))
+            }
+            for (index, now) in moments.enumerated() {
+                let caret = now.caret - before.caret
+                let page = now.offset - before.offset
+                if caret < -2 || caret > line || page < -2 || page > line * 2 {
+                    found.append(String(
+                        format: "character %d (%@), look %d: caret moved %.0f, page moved %.0f",
+                        number, character == "\n" ? "return" : String(character), index, caret, page
+                    ))
+                    break
+                }
+            }
+        }
+        return found
+    }
+
+    private func report(_ found: [String]) -> String {
+        "\(found.count) jumps while typing.\n" + found.prefix(8).joined(separator: "\n")
+    }
+
+    /// Puts the caret after some text part way down the page, with that line near the middle of the screen.
+    private func placeCaret(after marker: String, in view: UITextView) {
+        let text = view.text as NSString
+        let found = text.range(of: marker, options: .backwards)
+        XCTAssertNotEqual(found.location, NSNotFound, "\(marker) isn't in the text.")
+        view.selectedRange = NSRange(location: NSMaxRange(found), length: 0)
+        settle(0.2)
+        let caret = view.caretRect(for: view.selectedTextRange?.end ?? view.endOfDocument)
+        view.setContentOffset(CGPoint(x: 0, y: max(0, caret.minY - 200)), animated: false)
+        settle(0.2)
+    }
+
+    private static let sentence = "Then the rain started, and I watched it run down the glass for a while. It was warm inside."
+
+    /// A long page, opened with the caret at its end the way the app opens it, and typed in straight away.
+    func testTypingAtTheEndOfALongPageDoesNotJump() throws {
+        let long = (0..<6).map { _ in Self.sectionedMarkdown() }.joined()
+        let view = try editorTextView(markdown: long, wantsFocus: true)
+        settle(0.3)
+        XCTAssertTrue(view.isFirstResponder, "The text view didn't take focus.")
+        let found = jumps(typing: Self.sentence + "\n\n" + Self.sentence, into: view)
+        XCTAssertTrue(found.isEmpty, report(found))
+    }
+
+    func testTypingInTheMiddleOfALongPageDoesNotJump() throws {
+        let long = (0..<6).map { _ in Self.sectionedMarkdown() }.joined() + "Look here.\n\n" + Self.sectionedMarkdown()
+        let view = try editorTextView(markdown: long)
+        XCTAssertTrue(view.becomeFirstResponder(), "The text view wouldn't take focus.")
+        placeCaret(after: "Look here.", in: view)
+        let found = jumps(typing: " " + Self.sentence, into: view)
+        XCTAssertTrue(found.isEmpty, report(found))
+    }
+
+    /// After a list marker, a bold word or a highlight, the letter typed next looks different from the one before it.
+    func testTypingAfterAChangeOfStyleDoesNotJump() throws {
+        let view = try editorTextView(markdown: Self.sectionedMarkdown() + "Look here.\n\n" + Self.sectionedMarkdown())
+        XCTAssertTrue(view.becomeFirstResponder(), "The text view wouldn't take focus.")
+        placeCaret(after: "Look here.", in: view)
+        let text = " A **bold** word and ==light== and *lean*, then\n- one\ntwo\n\nand `code` after."
+        let found = jumps(typing: text, into: view)
+        XCTAssertTrue(found.isEmpty, report(found))
+    }
+
+    /// The app looks for new files from iCloud now and then, which used to style the whole page again mid-word.
+    func testTypingWhileFilesAreRefreshedDoesNotJump() throws {
+        let long = (0..<6).map { _ in Self.sectionedMarkdown() }.joined() + "Look here.\n\n" + Self.sectionedMarkdown()
+        let view = try editorTextView(markdown: long)
+        XCTAssertTrue(view.becomeFirstResponder(), "The text view wouldn't take focus.")
+        placeCaret(after: "Look here.", in: view)
+        let found = jumps(typing: " and then some more", into: view) { [self] number in
+            if number % 5 == 4 { refreshFiles() }
+        }
+        XCTAssertTrue(found.isEmpty, report(found))
+    }
+
+    /// In focus mode the line being written stays at one height, and typing within it moves nothing.
+    func testTypingInFocusModeDoesNotJump() throws {
+        let long = (0..<3).map { _ in Self.sectionedMarkdown() }.joined() + "Look here.\n\n" + Self.sectionedMarkdown()
+        let view = try editorTextView(markdown: long, focusMode: true)
+        XCTAssertTrue(view.becomeFirstResponder(), "The text view wouldn't take focus.")
+        placeCaret(after: "Look here.", in: view)
+        // The first letter brings the line to its place, which may scroll either way.
+        view.insertText(" ")
+        settle(0.2)
+        let found = jumps(typing: Self.sentence, into: view)
+        XCTAssertTrue(found.isEmpty, report(found))
+    }
+
+    /// Typing a letter should restyle the line it is on, not the whole page. Styling every line again throws away the
+    /// text view's layout, and the caret is then placed by a guess at how tall the lines above it are.
+    func testTypingRestylesOnlyTheLineItIsOn() throws {
+        let view = try editorTextView(markdown: Self.sectionedMarkdown() + "Look here.\n\n" + Self.sectionedMarkdown())
+        XCTAssertTrue(view.becomeFirstResponder(), "The text view wouldn't take focus.")
+        placeCaret(after: "Look here.", in: view)
+        var most = 0
+        let token = NotificationCenter.default.addObserver(
+            forName: NSTextStorage.didProcessEditingNotification, object: view.textStorage, queue: nil
+        ) { note in
+            guard let storage = note.object as? NSTextStorage else { return }
+            most = max(most, storage.editedRange.length)
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+        type(" and more\n\nand more", into: view)
+        settle()
+        let length = (view.text as NSString).length
+        XCTAssertGreaterThan(most, 0, "No edits were seen, so nothing was measured.")
+        XCTAssertLessThan(most, 200, "One key press restyled \(most) of \(length) characters.")
+    }
 }
