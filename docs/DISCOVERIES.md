@@ -269,6 +269,13 @@ These are in the `CLAUDE.md` rules. Here is why:
 - You can't look at an artifact's pictures from the agent tools. Read the text instead: the tests print sizes and the
   screen tree. The person can open the pictures from the run's page.
 
+- **A Mac job marked "cancelled" may never have started** (2026-12-30, PR #44, runs 52680137865 and 52779068224). The run
+  says "failure", and the job has no steps, no runner name and no log. Its annotation says "The job was not acquired by
+  Runner of type hosted even after multiple attempts": GitHub had no `xcode-27` machine to give it. It is not a test
+  failure and says nothing about the code. Read it with `gh api repos/OWNER/REPO/check-runs/JOB_ID/annotations`, and look
+  at githubstatus.com. The second time, GitHub had an Actions incident open. Claude's GitHub access can't re-run a job
+  (403), so a person has to press Re-run failed jobs, or the next push starts a new run.
+
 ## Apple developer program and TestFlight
 
 Steps are in `docs/TESTFLIGHT.md`. What was checked:
