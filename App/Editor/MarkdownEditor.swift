@@ -178,8 +178,11 @@ final class MarkdownUITextView: UITextView {
             )
             guard line.minY - 1 <= middle, middle <= line.maxY + 1 else { continue }
             // Beside a photo the caret is as tall as the photo.
-            guard textStorage.attribute(.mediaFile, at: index, effectiveRange: nil) == nil else { return rect }
+            // Look at the start of its line: the line break at the end of a photo's line isn't marked as the photo's.
             let characters = layoutManager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+            guard characters.length > 0,
+                  textStorage.attribute(.mediaFile, at: characters.location, effectiveRange: nil) == nil
+            else { return rect }
             guard let font = caretFont(at: caret, in: characters) else { return rect }
             let top = line.minY + layoutManager.location(forGlyphAt: glyphs.location).y - font.ascender
             let height = font.ascender - font.descender

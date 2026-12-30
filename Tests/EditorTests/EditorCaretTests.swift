@@ -373,6 +373,20 @@ final class EditorCaretTests: EditorTestCase {
         XCTAssertTrue(problems.isEmpty, problems.joined(separator: "\n"))
     }
 
+    /// Beside a photo the caret is as tall as the photo, with words after it or without.
+    func testCaretBesideAPhotoIsAsTallAsThePhoto() throws {
+        let photo = PhotoRef(fileName: "A.jpg", width: 1200, height: 600)
+        for markdown in ["Before.\n![](photos/A.jpg)\nAfter.", "Before.\n![](photos/A.jpg)"] {
+            let view = try editorTextView(markdown: markdown, photos: [photo])
+            XCTAssertTrue(view.becomeFirstResponder(), "The text view wouldn't take focus.")
+            let place = NSMaxRange((view.text as NSString).range(of: "![](photos/A.jpg)"))
+            view.selectedRange = NSRange(location: place, length: 0)
+            settle(0.1)
+            let caret = view.caretRect(for: try XCTUnwrap(view.selectedTextRange?.end))
+            XCTAssertGreaterThan(caret.height, 150, "The caret beside a photo is only \(caret.height) tall in \(markdown).")
+        }
+    }
+
     /// The bar above the keyboard fits a phone and stays no wider than the text on an iPad.
     func testTheFormatBarIsAPillThatFits() throws {
         let view = try editorTextView(markdown: "Some words.")
