@@ -151,40 +151,59 @@ final class MarkdownUITextView: UITextView {
         onLayout?()
     }
 
-    /// The text view draws the caret as tall as the whole line, which includes the space a heading or a section
-    /// title has above and below it. That left the caret hanging above the text it belonged to.
+    /// The caret is as tall as the letters and centered on them, on every kind of line.
+    ///
+    /// The text view draws it as tall as the whole line, which includes the space between lines and the space a heading
+    /// or a section title has above and below it. That left the caret hanging above or below the text it belonged to.
     override func caretRect(for position: UITextPosition) -> CGRect {
         var rect = super.caretRect(for: position)
         let length = textStorage.length
         let caret = offset(from: beginningOfDocument, to: position)
         let text = textStorage.string as NSString
-        // A page with no text has no style to take the caret's size from, so the text view draws it at its own small
-        // default until a letter is typed. Draw it as tall as a line of body text. Done here, where the caret is
-        // sized, so it holds however the page came to be empty.
-        if length == 0 {
-            rect.size.height = max(rect.height, ceil(MarkdownStyler.bodyFont().lineHeight))
+        // A page with no text, or an empty last line, has no letters to take a size from. The text view draws the caret
+        // at its own small default on an empty page. Draw it as it will be once a letter is typed.
+        if length == 0 || (caret == length && text.character(at: length - 1) == 0x0A) {
+            rect.size.height = MarkdownStyler.bodyFont().lineHeight
             return rect
         }
-        // An empty last line has no text to fit the caret to.
-        guard caret >= 0, !(caret == length && text.character(at: length - 1) == 0x0A) else { return rect }
-        let index = min(caret, length - 1)
-        guard let style = textStorage.attribute(.paragraphStyle, at: index, effectiveRange: nil) as? NSParagraphStyle,
-              style.paragraphSpacingBefore > 0 || style.paragraphSpacing > 0
-        else { return rect }
+        guard caret >= 0, caret <= length else { return rect }
 
-        let paragraph = text.paragraphRange(for: NSRange(location: index, length: 0))
-        var lineGlyphs = NSRange()
-        _ = layoutManager.lineFragmentRect(forGlyphAt: layoutManager.glyphIndexForCharacter(at: index), effectiveRange: &lineGlyphs)
-        let line = layoutManager.characterRange(forGlyphRange: lineGlyphs, actualGlyphRange: nil)
-        // Space before is left out of the first line of a paragraph, and space after is on its last line. The very
-        // first paragraph of the text has no space before it.
-        let before = (line.location == paragraph.location && paragraph.location > 0) ? style.paragraphSpacingBefore : 0
-        let after = NSMaxRange(line) >= NSMaxRange(paragraph) ? style.paragraphSpacing : 0
-        if before + after > 0, rect.height > before + after + 8 {
-            rect.origin.y += before
-            rect.size.height -= before + after
+        // The line the text view put the caret on. Where a line wraps, the same place in the text is the end of one line
+        // and the start of the next, so look at the character before it if the one after is on another line.
+        let middle = rect.midY - textContainerInset.top
+        for index in [min(caret, length - 1), caret - 1] where index >= 0 {
+            var glyphs = NSRange()
+            let line = layoutManager.lineFragmentRect(
+                forGlyphAt: layoutManager.glyphIndexForCharacter(at: index), effectiveRange: &glyphs
+            )
+            guard line.minY - 1 <= middle, middle <= line.maxY + 1 else { continue }
+            // Beside a photo the caret is as tall as the photo.
+            guard textStorage.attribute(.mediaFile, at: index, effectiveRange: nil) == nil else { return rect }
+            let characters = layoutManager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+            guard let font = caretFont(at: caret, in: characters) else { return rect }
+            let top = line.minY + layoutManager.location(forGlyphAt: glyphs.location).y - font.ascender
+            let height = font.ascender - font.descender
+            guard top >= line.minY - 2, top + height <= line.maxY + 2 else { return rect }
+            rect.origin.y = textContainerInset.top + top
+            rect.size.height = height
+            return rect
         }
         return rect
+    }
+
+    /// The font of the letter before the caret, or after it at the start of a line. Hidden Markdown symbols have a font
+    /// of almost no size, so they are passed over.
+    private func caretFont(at caret: Int, in line: NSRange) -> UIFont? {
+        for index in [caret - 1, caret] where NSLocationInRange(index, line) {
+            if let font = textStorage.attribute(.font, at: index, effectiveRange: nil) as? UIFont, font.pointSize > 1 {
+                return font
+            }
+        }
+        var largest: UIFont?
+        textStorage.enumerateAttribute(.font, in: line) { value, _, _ in
+            if let font = value as? UIFont, font.pointSize > max(largest?.pointSize ?? 0, 1) { largest = font }
+        }
+        return largest
     }
 
     private struct Shortcut {

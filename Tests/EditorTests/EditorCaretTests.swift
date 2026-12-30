@@ -337,4 +337,61 @@ final class EditorCaretTests: EditorTestCase {
         let place = caret / view.bounds.height
         XCTAssertTrue((0.35...0.5).contains(place), "The last line is \(Int(place * 100))% of the way down in focus mode.")
     }
+
+    /// The caret included the space between lines, so it hung below the letters on every line of body text.
+    func testCaretIsCenteredOnTheLettersAndKeepsItsHeight() throws {
+        let markdown = Self.paragraph + "\n\n" + Self.paragraph + "\n\nA **bold** word here.\n- a list item\nThe last line."
+        let view = try editorTextView(markdown: markdown)
+        XCTAssertTrue(view.becomeFirstResponder(), "The text view wouldn't take focus.")
+        let font = MarkdownStyler.bodyFont()
+        let text = view.text as NSString
+        var problems: [String] = []
+        // Early in a wrapped paragraph, at its end, on the empty line after it, by bold text, in a list, at the end.
+        for (name, place) in [
+            ("the first line", 10), ("a wrapped line", (Self.paragraph as NSString).length - 10),
+            ("a paragraph's end", (Self.paragraph as NSString).length),
+            ("an empty line", (Self.paragraph as NSString).length + 1),
+            ("a bold word", text.range(of: "bold").location + 4), ("a list item", text.range(of: "list item").location + 4),
+            ("the last line", text.length),
+        ] {
+            view.selectedRange = NSRange(location: place, length: 0)
+            settle(0.05)
+            let caret = view.caretRect(for: try XCTUnwrap(view.selectedTextRange?.end))
+            let layout = view.layoutManager
+            let index = min(place, text.length - 1)
+            var glyphs = NSRange()
+            let line = layout.lineFragmentRect(forGlyphAt: layout.glyphIndexForCharacter(at: index), effectiveRange: &glyphs)
+            let baseline = view.textContainerInset.top + line.minY + layout.location(forGlyphAt: glyphs.location).y
+            let letters = baseline - font.capHeight / 2
+            if abs(caret.height - font.lineHeight) > 2 || abs(caret.midY - letters) > 2 {
+                problems.append(String(
+                    format: "%@: caret %.1f tall, centered at %.1f. A line is %.1f and the letters are centered at %.1f",
+                    name, caret.height, caret.midY, font.lineHeight, letters
+                ))
+            }
+        }
+        XCTAssertTrue(problems.isEmpty, problems.joined(separator: "\n"))
+    }
+
+    /// The bar above the keyboard fits a phone and stays no wider than the text on an iPad.
+    func testTheFormatBarIsAPillThatFits() throws {
+        let view = try editorTextView(markdown: "Some words.")
+        let bar = try XCTUnwrap(view.inputAccessoryView, "The editor has no bar above the keyboard.")
+        for width in [CGFloat(320), 402, 1180] {
+            let holder = UIView(frame: CGRect(x: 0, y: 0, width: width, height: 100))
+            holder.addSubview(bar)
+            NSLayoutConstraint.activate([
+                bar.leadingAnchor.constraint(equalTo: holder.leadingAnchor),
+                bar.trailingAnchor.constraint(equalTo: holder.trailingAnchor),
+                bar.topAnchor.constraint(equalTo: holder.topAnchor),
+            ])
+            holder.layoutIfNeeded()
+            let pill = try XCTUnwrap(bar.subviews.first { $0 is UIVisualEffectView })
+            XCTAssertGreaterThanOrEqual(pill.frame.minX, 0, "At \(width) the pill starts off the screen.")
+            XCTAssertLessThanOrEqual(pill.frame.maxX, width, "At \(width) the pill runs off the screen.")
+            XCTAssertLessThanOrEqual(pill.frame.width, Theme.readingWidth, "At \(width) the pill is wider than the text.")
+            XCTAssertGreaterThanOrEqual(pill.frame.width, min(width, Theme.readingWidth) - 40, "At \(width) the pill is too narrow.")
+            bar.removeFromSuperview()
+        }
+    }
 }

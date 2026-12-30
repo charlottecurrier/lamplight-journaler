@@ -233,6 +233,16 @@ These are in the `CLAUDE.md` rules. Here is why:
   its height from the typing style, and that keeps the old line's style after Return.
 - `scrollRectToVisible` is clamped by a content size that lags, so the offset is worked out by hand.
 
+**What typing in Meta's Muse does** (2026-12-30, two screen recordings from an iPhone, read frame by frame at 60 frames a
+second). It was the model for the editor's caret and the pill above the keyboard:
+
+- A typed letter and the caret land in the same frame. Nothing fades, glides or bounces.
+- Return moves the text up by exactly one line, also in one frame. So don't animate the page while typing.
+- The caret is centered on the letters and has the same height on every line. Ours was as tall as the line with its line
+  spacing, so it hung below the letters. `MarkdownUITextView.caretRect` now works it out from the font and the baseline.
+- The controls are one floating glass pill with a plain "+", which swells a little under a finger
+  (`UIGlassEffect.isInteractive`). There is no haptic feedback (the person said so).
+
 ## iCloud and files
 
 - `NSFileCoordinator` reads can wait on iCloud for ever. `BoundedWait` stops waiting after a time, and after three
