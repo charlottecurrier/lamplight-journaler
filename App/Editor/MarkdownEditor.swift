@@ -312,7 +312,7 @@ struct MarkdownEditor: UIViewRepresentable {
         storage.addLayoutManager(layoutManager)
         // The page is laid out whole, from the top. Laying out only what is on screen guesses at the height of the rest,
         // and the caret and the page jump when a guess is put right. Only the lines that change are laid out again.
-        layoutManager.allowsNonContiguousLayout = false
+        layoutManager.allowsNonContiguousLayout = ProcessInfo.processInfo.environment["PROBE_PARTIAL"] == "1" // PROBE
         let container = NSTextContainer(size: CGSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
         container.widthTracksTextView = true
         layoutManager.addTextContainer(container)

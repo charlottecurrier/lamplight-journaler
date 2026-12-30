@@ -1,0 +1,27 @@
+# Temporary: finds out who moves the page. Removed before this is merged.
+name: Probe
+on:
+  pull_request:
+    paths: [".github/workflows/probe.yml"]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        partial: ["0", "1"]
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          udid=$(python3 tools/pick_simulator.py iPad)
+          tools/boot_simulator.sh "$udid"
+          TEST_RUNNER_PROBE_PARTIAL=${{ matrix.partial }} xcodebuild test -quiet -project Lamplight.xcodeproj -scheme Lamplight \
+            -destination "platform=iOS Simulator,id=$udid" \
+            -only-testing:LamplightTests/EditorNavigationTests -only-testing:LamplightTests/EditorCaretTests \
+            -resultBundlePath "$RUNNER_TEMP/p.xcresult" CODE_SIGNING_ALLOWED=NO || true
+          xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/p.xcresult" > "$RUNNER_TEMP/s.json"
+          python3 -c 'import json,sys
+          for f in json.load(open(sys.argv[1])).get("testFailures", []): print("FAILED", f.get("testName"), "\n", f.get("failureText"), "\n")' "$RUNNER_TEMP/s.json"
