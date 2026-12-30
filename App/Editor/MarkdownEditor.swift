@@ -237,6 +237,21 @@ final class MarkdownUITextView: UITextView {
     }
 }
 
+/// Notes which part of the text was edited since it was last styled, whoever edited it: the keyboard, autocorrect, an
+/// input method, undo or the editor itself.
+private final class EditWatcher: NSObject, NSTextStorageDelegate {
+    var span = EditedSpan()
+
+    func textStorage(
+        _ textStorage: NSTextStorage, didProcessEditing editedMask: NSTextStorage.EditActions,
+        range editedRange: NSRange, changeInLength delta: Int
+    ) {
+        // Styling is an edit too, but it changes no characters.
+        guard editedMask.contains(.editedCharacters) else { return }
+        span.note(edited: editedRange.location..<NSMaxRange(editedRange), change: delta)
+    }
+}
+
 // MARK: - Talking to the editor from SwiftUI
 
 /// Lets the toolbar and menus around the editor change the text: format it, add a template, bring up the keyboard.
@@ -295,8 +310,9 @@ struct MarkdownEditor: UIViewRepresentable {
         let storage = NSTextStorage()
         let layoutManager = RuleLayoutManager()
         storage.addLayoutManager(layoutManager)
-        // Long entries are laid out as they are shown, not all at once, as in a text view's own layout.
-        layoutManager.allowsNonContiguousLayout = true
+        // The page is laid out whole, from the top. Laying out only what is on screen guesses at the height of the rest,
+        // and the caret and the page jump when a guess is put right. Only the lines that change are laid out again.
+        layoutManager.allowsNonContiguousLayout = false
         let container = NSTextContainer(size: CGSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
         container.widthTracksTextView = true
         layoutManager.addTextContainer(container)
@@ -341,7 +357,8 @@ struct MarkdownEditor: UIViewRepresentable {
         private var didFocus = false
         /// The Markdown this view stands for, as last exchanged with SwiftUI. Tells an outside change from our own.
         private var syncedText = ""
-        private var styledSignature: StyleSignature?
+        private var styled: Styled?
+        private let watcher = EditWatcher()
         private var sizeObserver: NSObjectProtocol?
         private var lastFocusMode = false
 
@@ -359,11 +376,10 @@ struct MarkdownEditor: UIViewRepresentable {
         private var lastCaret = 0
         private static let pictureSize: CGFloat = 1600
 
-        /// What the last styling pass looked at. If none of it changed, the text needs no new styling.
-        private struct StyleSignature: Equatable {
-            var text: String
-            var activeLines: [Int]
-            var editing: Bool
+        /// What the last styling pass looked at. The next one styles only the lines that differ from it.
+        private struct Styled {
+            var document: MarkdownDocument
+            var activeLines: Set<Int>
             var media: MediaLayout?
         }
 
@@ -376,6 +392,7 @@ struct MarkdownEditor: UIViewRepresentable {
         func configure(_ view: MarkdownUITextView) {
             textView = view
             view.delegate = self
+            view.textStorage.delegate = watcher
             view.backgroundColor = .clear
             view.isEditable = parent.isEditable
             view.isSelectable = true
@@ -454,7 +471,7 @@ struct MarkdownEditor: UIViewRepresentable {
             }
 
             // Photos may have been added or loaded since last time, which changes how tall their lines are.
-            if syncMedia() { restyle(force: true) }
+            if syncMedia() { restyle() }
 
             // The text was changed from outside, such as by a checklist tap in the reader or a new template.
             if parent.text != syncedText {
@@ -552,13 +569,13 @@ struct MarkdownEditor: UIViewRepresentable {
             }
             photosByFile = map
             let newAspects = map.mapValues { CGFloat($0.aspectRatio) }
-            var changed = newAspects != aspects
+            let changed = newAspects != aspects
             aspects = newAspects
             if media.refreshToken != mediaToken {
                 mediaToken = media.refreshToken
                 failed.removeAll()
+                // Drawn again, which asks for the missing ones. No line changes height, so nothing is styled again.
                 invalidatePictures()
-                changed = true
             }
             return changed
         }
@@ -568,10 +585,10 @@ struct MarkdownEditor: UIViewRepresentable {
             guard parent.media != nil, width.isFinite, width > 1, abs(width - mediaWidth) > 0.5 else { return }
             mediaWidth = width
             if restyleNow {
-                restyle(force: true)
+                restyle()
             } else {
                 // Called while the view is being laid out, so the text is restyled right after.
-                DispatchQueue.main.async { [weak self] in self?.restyle(force: true) }
+                DispatchQueue.main.async { [weak self] in self?.restyle() }
             }
         }
 
@@ -660,89 +677,53 @@ struct MarkdownEditor: UIViewRepresentable {
 
         // MARK: Styling
 
-        /// Styles the text. Skipped when neither the text nor the lines the cursor touches have changed.
+        /// Styles the lines that changed since the last time: the ones that were edited, and the ones the caret left or
+        /// came to. Styling all of the text for every key press threw away the layout of the whole page, which moved the
+        /// page and the caret by itself. `force` styles all of it, for when colors or the text size changed.
         func restyle(force: Bool = false) {
             guard let view = textView, view.markedTextRange == nil else { return }
-            let text = view.text ?? ""
-            // A photo makes its line much taller than a line of text. Laying out only what is on screen guesses at
-            // those heights, so scrolling and typing below photos would jump. Text with photos is laid out whole.
-            let withPhotos = MediaLine.mayContain(text)
-            if view.layoutManager.allowsNonContiguousLayout == withPhotos {
-                view.layoutManager.allowsNonContiguousLayout = !withPhotos
-            }
-            let document = analysis(for: text)
+            let document = analysis(for: view.text ?? "")
             let editing = parent.isEditable && view.isFirstResponder
             let selection = view.selectedRange
             let range = selection.location..<(selection.location + selection.length)
-            let active = editing ? document.lines.indices.filter { document.isActive($0, selection: range) } : []
+            let active = Set(editing ? document.lines.indices.filter { document.isActive($0, selection: range) } : [])
             let media = mediaLayout()
-            let signature = StyleSignature(text: text, activeLines: active, editing: editing, media: media)
-            if force || signature != styledSignature {
-                let previous = styledSignature
-                styledSignature = signature
-                if !force, let previous, previous.text == signature.text, previous.media == signature.media {
-                    // Only the caret moved. Style the lines it left and the lines it came to, and leave the rest of
-                    // the page alone. Styling all of the text again for every key press threw away the layout of the
-                    // whole page, which moved the page by itself.
-                    let changed = Set(previous.activeLines).symmetricDifference(active).sorted()
-                    MarkdownStyler.restyle(
-                        lines: changed, in: view.textStorage, document: document, active: Set(active), media: media
-                    )
-                } else {
-                    MarkdownStyler.apply(
-                        to: view.textStorage, document: document, selection: editing ? selection : nil, media: media
-                    )
-                }
+            defer {
+                self.styled = Styled(document: document, activeLines: active, media: media)
+                watcher.span.clear()
             }
+            guard !force, let last = styled else {
+                MarkdownStyler.apply(
+                    to: view.textStorage, document: document, selection: editing ? selection : nil, media: media
+                )
+                return
+            }
+            var lines = Set(document.linesToRestyle(
+                since: last.document, edited: watcher.span.range, wasActive: last.activeLines, isActive: active
+            ))
+            if last.media != media {
+                lines.formUnion(document.lines.indices.filter { document.lines[$0].kind == .media })
+            }
+            MarkdownStyler.restyle(
+                lines: lines.sorted(), in: view.textStorage, document: document, active: active, media: media
+            )
         }
 
-        /// Typed text takes the style of the line the caret is on, not of the character before it, which could be
-        /// bold, or a hidden marker with no size. This is set when something is about to be typed, and only if the
-        /// text view's own choice would differ. It isn't set when the caret moves: setting it makes the text view
-        /// scroll to somewhere it isn't going and back, which threw the page off on every arrow press.
-        private func setTypingStyle(for view: UITextView, at caret: Int) {
-            let wanted = MarkdownStyler.typingAttributes(document: analysis(for: view.text), caret: caret)
-            guard !Self.sameTypingStyle(view.typingAttributes, wanted, traits: view.traitCollection) else { return }
-            view.typingAttributes = wanted
-        }
-
-        /// Whether two sets of typing attributes look the same to someone reading: size, weight and slant, color, and
-        /// the marks that stand out (highlight, strike, underline, link, spacing between letters).
-        private static func sameTypingStyle(
-            _ a: [NSAttributedString.Key: Any], _ b: [NSAttributedString.Key: Any], traits: UITraitCollection
-        ) -> Bool {
-            if let fa = a[.font] as? UIFont, let fb = b[.font] as? UIFont {
-                guard abs(fa.pointSize - fb.pointSize) < 0.01,
-                      fa.fontDescriptor.symbolicTraits == fb.fontDescriptor.symbolicTraits,
-                      fa.familyName == fb.familyName else { return false }
-            } else if (a[.font] == nil) != (b[.font] == nil) {
-                return false
-            }
-            func components(_ color: Any?) -> [CGFloat]? {
-                guard let color = color as? UIColor else { return nil }
-                var (red, green, blue, alpha): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
-                color.resolvedColor(with: traits).getRed(&red, green: &green, blue: &blue, alpha: &alpha)
-                return [red, green, blue, alpha]
-            }
-            for key in [NSAttributedString.Key.foregroundColor, .backgroundColor] {
-                switch (components(a[key]), components(b[key])) {
-                case (nil, nil): continue
-                case let (x?, y?): if zip(x, y).contains(where: { abs($0 - $1) > 0.01 }) { return false }
-                default: return false
-                }
-            }
-            for key in [NSAttributedString.Key.strikethroughStyle, .underlineStyle, .kern, .link] {
-                if (a[key] == nil) != (b[key] == nil) { return false }
-                if let x = a[key] as? NSNumber, let y = b[key] as? NSNumber, x != y { return false }
-            }
-            return true
+        /// The first letter on an empty page has nothing to take its style from, so it is given the body's.
+        ///
+        /// Only on an empty page. Setting a text view's typing style makes it scroll to somewhere it isn't going and
+        /// back, which threw the page off by several rows. Anywhere else the line is styled right after each letter,
+        /// before it is drawn, so typed text doesn't need it.
+        private func setTypingStyleOnEmptyPage(_ view: UITextView) {
+            guard view.textStorage.length == 0 else { return }
+            view.typingAttributes = MarkdownStyler.baseAttributes()
         }
 
         // MARK: Delegate
 
         func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
             guard parent.isEditable, !isApplyingEdit, textView.markedTextRange == nil else { return true }
-            setTypingStyle(for: textView, at: range.location)
+            setTypingStyleOnEmptyPage(textView)
 
             let replaced = range.location..<(range.location + range.length)
             // Pasted or dictated text can be Markdown, such as "- [ ] milk". Turn it into editor form as it goes in.
