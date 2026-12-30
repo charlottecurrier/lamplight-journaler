@@ -184,7 +184,12 @@ final class MarkdownUITextView: UITextView {
                   textStorage.attribute(.mediaFile, at: characters.location, effectiveRange: nil) == nil
             else { return rect }
             guard let font = caretFont(at: caret, in: characters) else { return rect }
-            let top = line.minY + layoutManager.location(forGlyphAt: glyphs.location).y - font.ascender
+            // An empty line has no letter to give its baseline: the text view reports the bottom of the line. A letter
+            // typed there would sit at the top of the line, with the space between lines under it.
+            let isEmpty = characters.length == 1 && text.character(at: characters.location) == 0x0A
+            let top = isEmpty
+                ? line.minY
+                : line.minY + layoutManager.location(forGlyphAt: glyphs.location).y - font.ascender
             let height = font.ascender - font.descender
             guard top >= line.minY - 2, top + height <= line.maxY + 2 else { return rect }
             rect.origin.y = textContainerInset.top + top

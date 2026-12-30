@@ -361,7 +361,10 @@ final class EditorCaretTests: EditorTestCase {
             let index = min(place, text.length - 1)
             var glyphs = NSRange()
             let line = layout.lineFragmentRect(forGlyphAt: layout.glyphIndexForCharacter(at: index), effectiveRange: &glyphs)
-            let baseline = view.textContainerInset.top + line.minY + layout.location(forGlyphAt: glyphs.location).y
+            // An empty line has no letter to measure, so it is where a letter typed there would be.
+            let isEmpty = name == "an empty line"
+            let ascent = isEmpty ? font.ascender : layout.location(forGlyphAt: glyphs.location).y
+            let baseline = view.textContainerInset.top + line.minY + ascent
             let letters = baseline - font.capHeight / 2
             if abs(caret.height - font.lineHeight) > 2 || abs(caret.midY - letters) > 2 {
                 problems.append(String(
@@ -371,6 +374,20 @@ final class EditorCaretTests: EditorTestCase {
             }
         }
         XCTAssertTrue(problems.isEmpty, problems.joined(separator: "\n"))
+    }
+
+    /// Typing the first letter on an empty line in the middle of a page leaves the caret at the same height.
+    func testCaretStaysLevelWhenAnEmptyLineGetsItsFirstLetter() throws {
+        let view = try editorTextView(markdown: "One line.\n\nAnother line.")
+        XCTAssertTrue(view.becomeFirstResponder(), "The text view wouldn't take focus.")
+        view.selectedRange = NSRange(location: 10, length: 0)
+        settle(0.1)
+        let empty = view.caretRect(for: try XCTUnwrap(view.selectedTextRange?.end))
+        type("a", into: view)
+        settle()
+        let typed = view.caretRect(for: try XCTUnwrap(view.selectedTextRange?.end))
+        XCTAssertEqual(empty.minY, typed.minY, accuracy: 1.5, "The caret moved with the first letter on an empty line.")
+        XCTAssertEqual(empty.height, typed.height, accuracy: 1.5, "The caret changed height with the first letter.")
     }
 
     /// Beside a photo the caret is as tall as the photo, with words after it or without.
