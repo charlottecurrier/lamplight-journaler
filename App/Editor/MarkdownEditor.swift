@@ -363,6 +363,10 @@ struct MarkdownEditor: UIViewRepresentable {
     var onTapToEdit: ((Int) -> Void)?
     /// The photos placed in the text. Without this, a picture line is shown as the plain text it is in the file.
     var media: MediaContext?
+    /// The templates offered in the bar above the keyboard, in this order. With none, the bar has no button for them.
+    var templates: [EntryTemplate] = []
+    /// Called when one of `templates` is chosen in the bar. It is up to the page to put it in the text.
+    var onAddTemplate: ((EntryTemplate) -> Void)?
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
@@ -507,7 +511,12 @@ struct MarkdownEditor: UIViewRepresentable {
                 let bar = FormatBar()
                 bar.onCommand = { [weak self] command in self?.apply(command) }
                 bar.onSlash = { [weak self] command in self?.runSlash(command) }
+                bar.onTemplate = { [weak self] id in
+                    guard let self, let template = self.parent.templates.first(where: { $0.id == id }) else { return }
+                    self.parent.onAddTemplate?(template)
+                }
                 bar.onDismissKeyboard = { [weak self] in self?.dismissKeyboard() }
+                bar.showTemplates(parent.templates)
                 view.inputAccessoryView = bar
                 formatBar = bar
             }
@@ -540,6 +549,7 @@ struct MarkdownEditor: UIViewRepresentable {
             if view.isEditable != parent.isEditable {
                 view.isEditable = parent.isEditable
             }
+            formatBar?.showTemplates(parent.templates)
 
             // Photos may have been added or loaded since last time, which changes how tall their lines are.
             if syncMedia() { restyle() }

@@ -78,7 +78,9 @@ class EditorTestCase: XCTestCase {
 
     /// Lamplight's own editor, as the entry page builds it.
     func editorTextView(
-        markdown: String, focusMode: Bool = false, wantsFocus: Bool = false, photos: [PhotoRef] = []
+        markdown: String, focusMode: Bool = false, wantsFocus: Bool = false, photos: [PhotoRef] = [],
+        templates: [EntryTemplate] = [], controller: MarkdownEditorController? = nil,
+        onAddTemplate: ((EntryTemplate) -> Void)? = nil
     ) throws -> MarkdownUITextView {
         let box = Box(markdown)
         let binding = Binding<String>(get: { box.text }, set: { box.text = $0 })
@@ -87,7 +89,10 @@ class EditorTestCase: XCTestCase {
                 photos: photos, cached: { _, _ in nil }, load: { _, _ in nil }, onOpen: { _ in }, refreshToken: token
             )
             return AnyView(
-                MarkdownEditor(text: binding, isEditable: true, isFocusMode: focusMode, wantsFocus: wantsFocus, media: media)
+                MarkdownEditor(
+                    text: binding, isEditable: true, isFocusMode: focusMode, wantsFocus: wantsFocus,
+                    controller: controller, media: media, templates: templates, onAddTemplate: onAddTemplate
+                )
                     .padding(.horizontal, 24)
                     .frame(width: Self.size.width, height: Self.size.height)
             )
