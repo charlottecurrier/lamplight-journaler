@@ -1,7 +1,8 @@
 import UIKit
 
 /// The bar above the keyboard: one small pill that floats over the page. It has a "+" with everything that can be added,
-/// the person's templates if there are any, and the few styles used most. While a "/" word is being typed it shows the matching slash commands instead.
+/// the person's templates if there are any, and the few styles used most. While a "/" word is being typed
+/// it shows the matching slash commands in place of the styles.
 final class FormatBar: UIInputView {
     var onCommand: (FormatCommand) -> Void = { _ in }
     var onSlash: (SlashCommand) -> Void = { _ in }
