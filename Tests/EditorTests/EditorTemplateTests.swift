@@ -47,6 +47,20 @@ final class EditorTemplateTests: EditorTestCase {
         XCTAssertTrue(view.isFirstResponder, "The keyboard went away.")
     }
 
+    /// A template chosen in the middle of a "/" word would leave the word in the text.
+    func testNoButtonWhileASlashCommandIsTyped() throws {
+        let view = try editorTextView(markdown: "", templates: [EntryTemplate(name: "Morning")])
+        XCTAssertTrue(view.becomeFirstResponder())
+        settle(0.1)
+        XCTAssertNotNil(try templatesButton(view))
+        type("/", into: view)
+        settle()
+        XCTAssertNil(try templatesButton(view), "The button is there beside the slash commands.")
+        view.deleteBackward()
+        settle()
+        XCTAssertNotNil(try templatesButton(view), "The button didn't come back.")
+    }
+
     /// The button has to be there, a finger's size, and beside the "+", not scrolled out of sight.
     func testTheButtonHasItsPlaceInTheBar() throws {
         let bar = FormatBar()

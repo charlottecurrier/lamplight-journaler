@@ -2,7 +2,7 @@ import UIKit
 
 /// The bar above the keyboard: one small pill that floats over the page. It has a "+" with everything that can be added,
 /// the person's templates if there are any, and the few styles used most. While a "/" word is being typed
-/// it shows the matching slash commands in place of the styles.
+/// it shows the matching slash commands in place of the templates and the styles.
 final class FormatBar: UIInputView {
     var onCommand: (FormatCommand) -> Void = { _ in }
     var onSlash: (SlashCommand) -> Void = { _ in }
@@ -206,15 +206,20 @@ final class FormatBar: UIInputView {
         let items = templates.map { TemplateItem(id: $0.id, name: $0.name) }
         guard items != templateItems else { return }
         templateItems = items
-        // Taken out rather than hidden, so its fixed width doesn't fight the stack's own way of hiding it.
-        guard !items.isEmpty else {
-            templatesButton.removeFromSuperview()
-            return
-        }
         templatesButton.menu = UIMenu(title: "Add Template", children: items.map { item in
             UIAction(title: item.name) { [weak self] _ in self?.onTemplate(item.id) }
         })
-        if templatesButton.superview == nil { leadingStack.addArrangedSubview(templatesButton) }
+        placeTemplatesButton()
+    }
+
+    /// There is no button while a "/" word is being typed: a template chosen then would leave the word in the text.
+    /// It is taken out rather than hidden, so its fixed width doesn't fight the stack's own way of hiding it.
+    private func placeTemplatesButton() {
+        if templateItems.isEmpty || showingSlash {
+            templatesButton.removeFromSuperview()
+        } else if templatesButton.superview == nil {
+            leadingStack.addArrangedSubview(templatesButton)
+        }
     }
 
     // MARK: Slash commands
@@ -224,10 +229,12 @@ final class FormatBar: UIInputView {
         if commands.isEmpty {
             guard showingSlash else { return }
             showingSlash = false
+            placeTemplatesButton()
             setContent(formatViews)
             return
         }
         showingSlash = true
+        placeTemplatesButton()
         let buttons: [UIView] = commands.prefix(14).map { command in
             var configuration = UIButton.Configuration.plain()
             configuration.title = command.title
