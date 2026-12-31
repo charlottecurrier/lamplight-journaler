@@ -348,6 +348,13 @@ struct EntryEditorView: View {
                 Button { controller.apply(.bullet) } label: { Label("Bulleted List", systemImage: "list.bullet") }
                 Button { controller.apply(.numbered) } label: { Label("Numbered List", systemImage: "list.number") }
                 Button { controller.apply(.checklist) } label: { Label("Checklist", systemImage: "checklist") }
+                Menu {
+                    ForEach(Array(StarRating.totals), id: \.self) { total in
+                        Button("Out of \(total)") { controller.apply(.rating(total: total)) }
+                    }
+                } label: {
+                    Label("Rating", systemImage: "star")
+                }
                 Button { controller.apply(.quote) } label: { Label("Quote", systemImage: "text.quote") }
                 Button { controller.apply(.link) } label: { Label("Link", systemImage: "link") }
                 Button { controller.apply(.divider) } label: { Label("Divider", systemImage: "minus") }

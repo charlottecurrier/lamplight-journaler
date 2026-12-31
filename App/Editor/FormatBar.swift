@@ -160,10 +160,14 @@ final class FormatBar: UIInputView {
             item("Heading 1", nil, .heading(1)), item("Heading 2", nil, .heading(2)),
             item("Heading 3", nil, .heading(3)), item("Body Text", nil, .heading(0)),
         ])
+        // Empty stars, out of a number chosen here. On a line that has stars already, it changes how many there are.
+        let rating = UIMenu(title: "Rating", image: UIImage(systemName: "star"), children: StarRating.totals.map {
+            item("Out of \($0)", nil, .rating(total: $0))
+        })
         let button = iconButton("plus", "Add")
         button.menu = UIMenu(children: [
             UIMenu(options: .displayInline, children: [
-                heading, item("Section", "minus.rectangle", .section), item("Divider", "minus", .divider),
+                heading, rating, item("Section", "minus.rectangle", .section), item("Divider", "minus", .divider),
             ]),
             UIMenu(options: .displayInline, children: [
                 item("Numbered List", "list.number", .numbered), item("Quote", "text.quote", .quote),

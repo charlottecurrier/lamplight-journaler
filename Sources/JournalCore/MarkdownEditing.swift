@@ -24,6 +24,8 @@ enum FormatCommand: Equatable {
     /// A titled break: "--- Title ---".
     case section
     case link
+    /// Empty stars to fill in, out of this many. See `StarRating`.
+    case rating(total: Int)
     case indent, outdent
 }
 
@@ -188,6 +190,8 @@ enum MarkdownEditing {
             return toggleSection(doc, selection: selection)
         case .link:
             return makeLink(text: text, selection: selection)
+        case .rating(let total):
+            return StarRating.insertionEdit(total: total, in: doc, selection: selection)
         case .indent:
             return shiftIndent(doc, selection: selection, by: 2)
         case .outdent:
