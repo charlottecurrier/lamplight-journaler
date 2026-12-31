@@ -298,11 +298,13 @@ struct EntryEditorView: View {
             wantsFocus: !startQuietly,
             initialCaret: initialCaret,
             controller: controller,
-            media: mediaContext
+            media: mediaContext,
+            templates: model.templatesByUse(),
+            onAddTemplate: { add($0) }
         )
         .overlay(alignment: .topLeading) {
             if draft.body.isEmpty {
-                // Only the one quiet line. Templates are under the format button in the bar, as Add Template.
+                // Only the one quiet line. Templates have a button in the bar above the keyboard.
                 Text("Start writing…")
                     .font(Theme.serif(.title3))
                     .foregroundStyle(Theme.inkTertiary)
@@ -325,7 +327,7 @@ struct EntryEditorView: View {
         .accessibilityLabel("Leave focus mode")
     }
 
-    /// Everything the format bar does, for people on a hardware keyboard, plus templates and focus mode.
+    /// Everything the format bar does, for people on a hardware keyboard, plus focus mode.
     private var formatMenu: some View {
         Menu {
             Menu {

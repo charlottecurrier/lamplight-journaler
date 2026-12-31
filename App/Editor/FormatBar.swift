@@ -1,10 +1,12 @@
 import UIKit
 
 /// The bar above the keyboard: one small pill that floats over the page. It has a "+" with everything that can be added,
-/// and the few styles used most. While a "/" word is being typed it shows the matching slash commands instead.
+/// the person's templates if there are any, and the few styles used most. While a "/" word is being typed
+/// it shows the matching slash commands in place of the templates and the styles.
 final class FormatBar: UIInputView {
     var onCommand: (FormatCommand) -> Void = { _ in }
     var onSlash: (SlashCommand) -> Void = { _ in }
+    var onTemplate: (UUID) -> Void = { _ in }
     var onDismissKeyboard: () -> Void = {}
 
     private static let pillHeight: CGFloat = 44
@@ -14,6 +16,10 @@ final class FormatBar: UIInputView {
     private let pill = FormatBar.makePill()
     private let scrollView = UIScrollView()
     private let stack = UIStackView()
+    /// What stays put at the left: "+", then the templates.
+    private let leadingStack = UIStackView()
+    private lazy var templatesButton = makeTemplatesButton()
+    private var templateItems: [TemplateItem] = []
     private var formatViews: [UIView] = []
     private var showingSlash = false
 
@@ -64,14 +70,16 @@ final class FormatBar: UIInputView {
         stack.translatesAutoresizingMaskIntoConstraints = false
         scrollView.addSubview(stack)
 
-        let add = addButton()
+        leadingStack.axis = .horizontal
+        leadingStack.alignment = .center
+        leadingStack.addArrangedSubview(addButton())
         let dismiss = iconButton("keyboard.chevron.compact.down", "Hide keyboard", color: Palette.inkSecondary.uiColor)
         dismiss.addAction(UIAction { [weak self] _ in self?.onDismissKeyboard() }, for: .primaryActionTriggered)
 
         pill.translatesAutoresizingMaskIntoConstraints = false
         addSubview(pill)
         let content = pill.contentView
-        for view in [add, scrollView, dismiss] {
+        for view in [leadingStack, scrollView, dismiss] {
             view.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(view)
         }
@@ -85,11 +93,11 @@ final class FormatBar: UIInputView {
             pill.centerXAnchor.constraint(equalTo: centerXAnchor),
             pill.topAnchor.constraint(equalTo: topAnchor, constant: 4),
             pill.heightAnchor.constraint(equalToConstant: Self.pillHeight),
-            add.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 4),
-            add.centerYAnchor.constraint(equalTo: content.centerYAnchor),
+            leadingStack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 4),
+            leadingStack.centerYAnchor.constraint(equalTo: content.centerYAnchor),
             dismiss.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -4),
             dismiss.centerYAnchor.constraint(equalTo: content.centerYAnchor),
-            scrollView.leadingAnchor.constraint(equalTo: add.trailingAnchor),
+            scrollView.leadingAnchor.constraint(equalTo: leadingStack.trailingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: dismiss.leadingAnchor),
             scrollView.topAnchor.constraint(equalTo: content.topAnchor),
             scrollView.bottomAnchor.constraint(equalTo: content.bottomAnchor),
@@ -178,6 +186,42 @@ final class FormatBar: UIInputView {
         return button
     }
 
+    // MARK: Templates
+
+    /// All the bar needs to know about a template. Its text is looked up when it is chosen.
+    private struct TemplateItem: Equatable {
+        let id: UUID
+        let name: String
+    }
+
+    private func makeTemplatesButton() -> UIButton {
+        let button = iconButton("doc.text", "Add Template")
+        button.showsMenuAsPrimaryAction = true
+        return button
+    }
+
+    /// Lists these templates under their button, in this order. With none, there is no button.
+    /// Called on every update of the page, so it does nothing unless the list has changed.
+    func showTemplates(_ templates: [EntryTemplate]) {
+        let items = templates.map { TemplateItem(id: $0.id, name: $0.name) }
+        guard items != templateItems else { return }
+        templateItems = items
+        templatesButton.menu = UIMenu(title: "Add Template", children: items.map { item in
+            UIAction(title: item.name) { [weak self] _ in self?.onTemplate(item.id) }
+        })
+        placeTemplatesButton()
+    }
+
+    /// There is no button while a "/" word is being typed: a template chosen then would leave the word in the text.
+    /// It is taken out rather than hidden, so its fixed width doesn't fight the stack's own way of hiding it.
+    private func placeTemplatesButton() {
+        if templateItems.isEmpty || showingSlash {
+            templatesButton.removeFromSuperview()
+        } else if templatesButton.superview == nil {
+            leadingStack.addArrangedSubview(templatesButton)
+        }
+    }
+
     // MARK: Slash commands
 
     /// Shows the commands that match what is being typed, or the formatting buttons again when there are none.
@@ -185,10 +229,12 @@ final class FormatBar: UIInputView {
         if commands.isEmpty {
             guard showingSlash else { return }
             showingSlash = false
+            placeTemplatesButton()
             setContent(formatViews)
             return
         }
         showingSlash = true
+        placeTemplatesButton()
         let buttons: [UIView] = commands.prefix(14).map { command in
             var configuration = UIButton.Configuration.plain()
             configuration.title = command.title

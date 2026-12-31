@@ -186,6 +186,32 @@ final class LamplightUITests: XCTestCase {
         shot("reading an entry")
     }
 
+    /// Writes a template, then puts it in an entry with the button above the keyboard.
+    func testAddingATemplateFromTheKeyboardBar() throws {
+        try XCTSkipUnless(isPhone, "The way to the Templates screen here is the phone's.")
+        try tap("More")
+        try tap("Templates")
+        try tap("New Template")
+        XCTAssertTrue(editor.waitForExistence(timeout: 10), "The new template's page didn't open.")
+        press(editor)
+        editor.typeText("What the day was like")
+        XCTAssertFalse(app.buttons["Add Template"].exists, "A template's own page offers templates.")
+        press(app.navigationBars.buttons.element(boundBy: 0))
+        try startEntry()
+        press(editor)
+        XCTAssertTrue(app.buttons["Add Template"].waitForExistence(timeout: 5), "The bar has no templates button.")
+        shot("templates button")
+        try tap("Add Template")
+        Thread.sleep(forTimeInterval: 1)
+        shot("templates menu")
+        try tap("New template")
+        let filled = NSPredicate(format: "value CONTAINS %@", "What the day was like")
+        expectation(for: filled, evaluatedWith: editor)
+        waitForExpectations(timeout: 5)
+        shot("entry with a template")
+        press(done)
+    }
+
     /// Goes round the other screens and keeps a picture of each. It checks nothing: the pictures are the point.
     func testPicturesOfTheOtherScreens() throws {
         for screen in ["Today", "Calendar", "Journal"] {
